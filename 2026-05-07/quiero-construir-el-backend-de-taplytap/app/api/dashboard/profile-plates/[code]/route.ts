@@ -42,7 +42,10 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       type,
       value: String(submitted?.value ?? ""),
       enabled: Boolean(submitted?.enabled),
-      sort_order: Number.isInteger(submitted?.sort_order) ? submitted!.sort_order : index
+      sort_order: Number.isInteger(submitted?.sort_order) ? submitted!.sort_order : index,
+      bank_account_type: submitted?.bank_account_type,
+      bank_name: String(submitted?.bank_name ?? ""),
+      account_holder: String(submitted?.account_holder ?? "")
     };
   });
   const { links, errors: linkErrors } = normalizeProfileLinks(safeLinksInput);
@@ -111,6 +114,9 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
         label: link.label,
         source_value: link.source_value,
         url: link.url,
+        bank_account_type: link.bank_account_type,
+        bank_name: link.bank_name,
+        account_holder: link.account_holder,
         enabled: link.enabled,
         sort_order: link.sort_order
       }))

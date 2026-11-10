@@ -16,8 +16,10 @@ type FormErrors = Record<string, string | undefined>;
 const placeholders: Record<ProfileLinkType, string> = {
   instagram: "https://www.instagram.com/tuperfil",
   whatsapp: "523312345678",
+  bank_transfer: "16 o 18 dígitos",
   facebook: "https://www.facebook.com/tupagina",
   google_reviews: "ChIJxxxxxxxxxxxx",
+  doctoralia: "https://www.doctoralia.com.mx/medico/tu-perfil",
   tiktok: "https://www.tiktok.com/@tuperfil",
   website: "https://tunegocio.com"
 };
@@ -236,6 +238,34 @@ export function ActivateProfilePlateForm({ code, currentUserEmail }: ActivatePro
 }
 
 function ProfileLinkField({ type, error }: { type: ProfileLinkType; error?: string }) {
+  if (type === "bank_transfer") {
+    return (
+      <div className="rounded-xl border border-line bg-white p-3">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-sm font-semibold text-ink">Transferencia</p>
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slateText">
+            <input name="enabled_bank_transfer" type="checkbox" defaultChecked className="h-4 w-4 rounded border-line text-brand" />
+            Visible
+          </label>
+        </div>
+        <div className="mt-3 grid gap-3">
+          <label className="grid gap-1.5">
+            <span className="text-xs font-semibold text-slateText">Tipo de cuenta</span>
+            <select name="bank_account_type_bank_transfer" defaultValue="clabe" className="rounded-xl border border-line bg-white px-3 py-3 text-sm text-ink">
+              <option value="clabe">CLABE (18 dígitos)</option>
+              <option value="card">Tarjeta (16 dígitos)</option>
+            </select>
+          </label>
+          <input name="account_holder_bank_transfer" placeholder="Nombre del beneficiario" maxLength={120} className="rounded-xl border border-line bg-white px-3 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/15" />
+          <input name="bank_name_bank_transfer" placeholder="Banco" maxLength={80} className="rounded-xl border border-line bg-white px-3 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/15" />
+          <input id="value_bank_transfer" name="value_bank_transfer" inputMode="numeric" autoComplete="off" placeholder={placeholders.bank_transfer} className={`rounded-xl border bg-white px-3 py-3 font-mono text-sm text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 ${error ? "border-error" : "border-line"}`} />
+        </div>
+        <p className="mt-2 text-xs leading-5 text-slateText">Comparte solo datos para recibir transferencias. Nunca ingreses CVV, NIP o vencimiento.</p>
+        {error ? <p className="mt-2 text-sm text-error">{error}</p> : null}
+      </div>
+    );
+  }
+
   return (
     <div className="rounded-xl border border-line bg-white p-3">
       <div className="flex items-center justify-between gap-3">

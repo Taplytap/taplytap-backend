@@ -114,6 +114,9 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       label: link.label,
       source_value: link.source_value,
       url: link.url,
+      bank_account_type: link.bank_account_type,
+      bank_name: link.bank_name,
+      account_holder: link.account_holder,
       enabled: link.enabled,
       sort_order: link.sort_order
     }))
@@ -143,7 +146,10 @@ function readProfileLinkInputs(formData: FormData): ProfileLinkInput[] {
     type,
     value: String(formData.get(`value_${type}`) ?? ""),
     enabled: formData.get(`enabled_${type}`) === "on",
-    sort_order: index
+    sort_order: index,
+    bank_account_type: String(formData.get(`bank_account_type_${type}`) ?? "") as ProfileLinkInput["bank_account_type"],
+    bank_name: String(formData.get(`bank_name_${type}`) ?? ""),
+    account_holder: String(formData.get(`account_holder_${type}`) ?? "")
   }));
 }
 

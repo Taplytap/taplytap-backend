@@ -273,6 +273,9 @@ async function renderDashboardPage({ searchParams }: PageProps) {
       label: link.label,
       source_value: link.source_value,
       url: link.url,
+      bank_account_type: link.bank_account_type,
+      bank_name: link.bank_name,
+      account_holder: link.account_holder,
       enabled: link.enabled,
       sort_order: link.sort_order
     }))

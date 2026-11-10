@@ -90,7 +90,7 @@ async function loadPlate(type: SupportEditablePlateType, code: string) {
 
   const { data: links, error: linksError } = await supabase
     .from("profile_links")
-    .select("type,source_value,enabled,sort_order")
+    .select("type,source_value,bank_account_type,bank_name,account_holder,enabled,sort_order")
     .eq("profile_plate_id", data.id)
     .order("sort_order", { ascending: true });
 

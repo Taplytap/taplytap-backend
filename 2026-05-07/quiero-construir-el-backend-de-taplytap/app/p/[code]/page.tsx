@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { ProfileBankTransferButton } from "@/components/ProfileBankTransferButton";
 import { getProfileLinkLabel } from "@/lib/profile-links";
 import { isValidCode, normalizeCode } from "@/lib/security";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -87,10 +88,18 @@ export default async function ProfilePublicPage({ params }: ProfilePublicPagePro
 
         <div className="mt-10 grid gap-4">
           {visibleLinks.length > 0 ? (
-            visibleLinks.map((link) => (
+            visibleLinks.map((link) => link.type === "bank_transfer" ? (
+              <ProfileBankTransferButton
+                key={link.id}
+                accountType={link.bank_account_type ?? "clabe"}
+                accountNumber={link.source_value ?? ""}
+                bankName={link.bank_name ?? ""}
+                accountHolder={link.account_holder ?? ""}
+              />
+            ) : (
               <a
                 key={link.id}
-                href={link.url}
+                href={link.url ?? "#"}
                 target="_blank"
                 rel="noreferrer"
                 className="group grid min-h-[88px] grid-cols-[64px_1fr_24px] items-center gap-4 rounded-[1.35rem] border border-white/80 bg-white px-4 py-3 text-left shadow-[0_12px_40px_rgba(15,23,42,0.07)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_16px_48px_rgba(15,23,42,0.10)]"
@@ -138,8 +147,10 @@ function ProfileShell({ title, message }: { title: string; message: string }) {
 const profileLinkSecondaryText: Record<ProfileLinkType, string> = {
   instagram: "Síguenos en Instagram",
   whatsapp: "Chatea con nosotros",
+  bank_transfer: "Consulta los datos para pagar",
   facebook: "Síguenos en Facebook",
   google_reviews: "En Google",
+  doctoralia: "Agenda tu cita",
   tiktok: "Mira nuestros videos",
   website: "Conoce más sobre nosotros"
 };
@@ -168,7 +179,7 @@ function ChevronIcon() {
   );
 }
 
-function PlatformLogo({ type }: { type: ProfileLinkType }) {
+function PlatformLogo({ type }: { type: Exclude<ProfileLinkType, "bank_transfer"> }) {
   if (type === "website") {
     return (
       <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-600 text-white shadow-sm">
@@ -197,7 +208,7 @@ function PlatformLogo({ type }: { type: ProfileLinkType }) {
   );
 }
 
-const platformLogoAssets: Record<Exclude<ProfileLinkType, "website">, { src: string; alt: string; className: string }> = {
+const platformLogoAssets: Record<Exclude<ProfileLinkType, "website" | "bank_transfer">, { src: string; alt: string; className: string }> = {
   instagram: {
     src: "/profile-platforms/instagram.png",
     alt: "Instagram",
@@ -216,6 +227,11 @@ const platformLogoAssets: Record<Exclude<ProfileLinkType, "website">, { src: str
   google_reviews: {
     src: "/profile-platforms/google.png",
     alt: "Google",
+    className: "h-12 w-12"
+  },
+  doctoralia: {
+    src: "/profile-platforms/doctoralia.png",
+    alt: "Doctoralia",
     className: "h-12 w-12"
   },
   tiktok: {

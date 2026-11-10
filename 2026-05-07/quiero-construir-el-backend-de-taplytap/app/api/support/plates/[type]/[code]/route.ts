@@ -220,7 +220,10 @@ async function updateProfilePlate(actorId: string, actorEmail: string, code: str
       type,
       value: isRecord(submitted) ? String(submitted.value ?? "") : "",
       enabled: isRecord(submitted) ? Boolean(submitted.enabled) : false,
-      sort_order: isRecord(submitted) && Number.isInteger(submitted.sort_order) ? Number(submitted.sort_order) : index
+      sort_order: isRecord(submitted) && Number.isInteger(submitted.sort_order) ? Number(submitted.sort_order) : index,
+      bank_account_type: isRecord(submitted) ? submitted.bank_account_type as ProfileLinkInput["bank_account_type"] : undefined,
+      bank_name: isRecord(submitted) ? String(submitted.bank_name ?? "") : "",
+      account_holder: isRecord(submitted) ? String(submitted.account_holder ?? "") : ""
     };
   });
   const normalized = normalizeProfileLinks(safeLinks);

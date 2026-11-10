@@ -29,6 +29,9 @@ export type SupportEditablePlate = {
 export type SupportEditableProfileLink = {
   type: ProfileLinkType;
   source_value: string | null;
+  bank_account_type: "card" | "clabe" | null;
+  bank_name: string | null;
+  account_holder: string | null;
   enabled: boolean;
   sort_order: number;
 };
@@ -49,8 +52,10 @@ const statuses: Array<{ value: QrStatus; label: string }> = [
 const profilePlaceholders: Record<ProfileLinkType, string> = {
   instagram: "https://www.instagram.com/usuario",
   whatsapp: "5213312345678",
+  bank_transfer: "16 o 18 dígitos",
   facebook: "https://www.facebook.com/pagina",
   google_reviews: "ChIJ...",
+  doctoralia: "https://www.doctoralia.com.mx/medico/tu-perfil",
   tiktok: "https://www.tiktok.com/@usuario",
   website: "https://sitio.com"
 };
@@ -80,7 +85,13 @@ export function SupportPlateEditor({ type, plate, publicUrl, links = [] }: Suppo
     if (cleanValue) setDestinationUrl(createGoogleReviewUrl(cleanValue));
   }
 
-  function updateProfileLink(type: ProfileLinkType, patch: { value?: string; enabled?: boolean }) {
+  function updateProfileLink(type: ProfileLinkType, patch: {
+    value?: string;
+    enabled?: boolean;
+    bank_account_type?: "card" | "clabe";
+    bank_name?: string;
+    account_holder?: string;
+  }) {
     setProfileLinks((current) => current.map((link) => (link.type === type ? { ...link, ...patch } : link)));
   }
 
@@ -188,6 +199,19 @@ export function SupportPlateEditor({ type, plate, publicUrl, links = [] }: Suppo
                 <div className="mt-4 grid gap-4">
                   {profileLinks.map((link) => (
                     <div key={link.type} className="rounded-xl border border-line bg-white p-3">
+                      {link.type === "bank_transfer" ? (
+                        <div className="grid gap-3">
+                          <span className="text-sm font-semibold text-ink">Transferencia</span>
+                          <select value={link.bank_account_type ?? "clabe"} onChange={(event) => updateProfileLink(link.type, { bank_account_type: event.target.value as "card" | "clabe" })} className="min-h-11 rounded-xl border border-line bg-white px-3 text-base text-ink">
+                            <option value="clabe">CLABE (18 dígitos)</option>
+                            <option value="card">Tarjeta (16 dígitos)</option>
+                          </select>
+                          <input value={link.account_holder ?? ""} onChange={(event) => updateProfileLink(link.type, { account_holder: event.target.value })} placeholder="Nombre del beneficiario" className="min-h-11 rounded-xl border border-line px-3 text-base text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/15" />
+                          <input value={link.bank_name ?? ""} onChange={(event) => updateProfileLink(link.type, { bank_name: event.target.value })} placeholder="Banco" className="min-h-11 rounded-xl border border-line px-3 text-base text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/15" />
+                          <input value={link.value} onChange={(event) => updateProfileLink(link.type, { value: event.target.value })} inputMode="numeric" placeholder={profilePlaceholders.bank_transfer} className="min-h-11 rounded-xl border border-line px-3 font-mono text-base text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/15" />
+                          <p className="text-xs leading-5 text-slateText">Nunca ingreses CVV, NIP o vencimiento.</p>
+                        </div>
+                      ) : (
                       <label className="grid gap-2">
                         <span className="text-sm font-semibold text-ink">{profileLinkLabels[link.type]}</span>
                         <input
@@ -197,6 +221,7 @@ export function SupportPlateEditor({ type, plate, publicUrl, links = [] }: Suppo
                           className="min-h-11 rounded-xl border border-line px-3 text-base text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
                         />
                       </label>
+                      )}
                       <label className="mt-3 flex items-center gap-3 text-sm font-medium text-slateText">
                         <input
                           type="checkbox"
@@ -323,7 +348,10 @@ function createProfileLinkDrafts(links: SupportEditableProfileLink[]) {
       type,
       value: current?.source_value ?? "",
       enabled: current?.enabled ?? false,
-      sort_order: current?.sort_order ?? index
+      sort_order: current?.sort_order ?? index,
+      bank_account_type: current?.bank_account_type ?? (type === "bank_transfer" ? "clabe" : null),
+      bank_name: current?.bank_name ?? "",
+      account_holder: current?.account_holder ?? ""
     };
   });
 }

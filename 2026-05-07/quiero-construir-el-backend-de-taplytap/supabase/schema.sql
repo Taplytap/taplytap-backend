@@ -212,16 +212,46 @@ create table if not exists public.profile_links (
   type text not null,
   label text not null,
   source_value text,
-  url text not null,
+  url text,
+  bank_account_type text,
+  bank_name text,
+  account_holder text,
   enabled boolean not null default true,
   sort_order int not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint profile_links_type_check check (
-    type in ('instagram', 'whatsapp', 'facebook', 'google_reviews', 'tiktok', 'website')
+    type in ('instagram', 'whatsapp', 'bank_transfer', 'facebook', 'google_reviews', 'doctoralia', 'tiktok', 'website')
   ),
-  constraint profile_links_url_https check (url ~ '^https://')
+  constraint profile_links_url_https check (
+    (type = 'bank_transfer' and url is null)
+    or (type <> 'bank_transfer' and url is not null and url ~ '^https://')
+  ),
+  constraint profile_links_bank_account_type_check check (
+    bank_account_type is null or bank_account_type in ('card', 'clabe')
+  ),
+  constraint profile_links_bank_transfer_data_check check (
+    type <> 'bank_transfer'
+    or (
+      source_value ~ '^[0-9]+$'
+      and bank_account_type is not null
+      and bank_name is not null
+      and length(trim(bank_name)) > 0
+      and account_holder is not null
+      and length(trim(account_holder)) > 0
+      and (
+        (bank_account_type = 'card' and length(source_value) = 16)
+        or (bank_account_type = 'clabe' and length(source_value) = 18)
+      )
+    )
+  )
 );
+
+alter table public.profile_links
+  add column if not exists bank_account_type text,
+  add column if not exists bank_name text,
+  add column if not exists account_holder text,
+  alter column url drop not null;
 
 create unique index if not exists profile_links_plate_type_key
   on public.profile_links (profile_plate_id, type);

@@ -1,6 +1,14 @@
 export type QrStatus = "active" | "inactive" | "blocked";
 export type BoostSubscriptionStatus = "inactive" | "active" | "canceled" | "past_due";
-export type ProfileLinkType = "instagram" | "whatsapp" | "facebook" | "google_reviews" | "tiktok" | "website";
+export type ProfileLinkType =
+  | "instagram"
+  | "whatsapp"
+  | "bank_transfer"
+  | "facebook"
+  | "google_reviews"
+  | "doctoralia"
+  | "tiktok"
+  | "website";
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
 export type QrCode = {
@@ -132,7 +140,10 @@ export type ProfileLink = {
   type: ProfileLinkType;
   label: string;
   source_value: string | null;
-  url: string;
+  url: string | null;
+  bank_account_type: "card" | "clabe" | null;
+  bank_name: string | null;
+  account_holder: string | null;
   enabled: boolean;
   sort_order: number;
   created_at: string;
@@ -287,7 +298,7 @@ export type Database = {
           profile_plate_id: string;
           type: ProfileLinkType;
           label: string;
-          url: string;
+          url: string | null;
           source_value?: string | null;
         };
         Update: Partial<Omit<ProfileLink, "id" | "created_at" | "updated_at">>;

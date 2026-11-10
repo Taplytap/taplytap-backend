@@ -13,7 +13,10 @@ export type ProfilePlateLinkItem = {
   type: ProfileLinkType;
   label: string;
   source_value: string | null;
-  url: string;
+  url: string | null;
+  bank_account_type: "card" | "clabe" | null;
+  bank_name: string | null;
+  account_holder: string | null;
   enabled: boolean;
   sort_order: number;
 };
@@ -37,8 +40,10 @@ type ProfilePlateSectionProps = {
 const placeholders: Record<ProfileLinkType, string> = {
   instagram: "https://www.instagram.com/tuperfil",
   whatsapp: "523312345678",
+  bank_transfer: "16 o 18 dígitos",
   facebook: "https://www.facebook.com/tupagina",
   google_reviews: "ChIJ...",
+  doctoralia: "https://www.doctoralia.com.mx/medico/tu-perfil",
   tiktok: "https://www.tiktok.com/@tuperfil",
   website: "https://tunegocio.com"
 };
@@ -176,6 +181,15 @@ function ProfileEditor({
     setDraftLinks((current) => current.map((link) => (link.type === type ? { ...link, enabled } : link)));
   }
 
+  function updateBankDraft(
+    field: "bank_account_type" | "bank_name" | "account_holder",
+    value: string
+  ) {
+    setDraftLinks((current) => current.map((link) => (
+      link.type === "bank_transfer" ? { ...link, [field]: value } : link
+    )));
+  }
+
   function saveProfile() {
     setErrors({});
     setError(null);
@@ -303,6 +317,31 @@ function ProfileEditor({
               {profileLinkTypes.map((type) => {
                 const draft = linkMap.get(type);
 
+                if (type === "bank_transfer") {
+                  return (
+                    <div key={type} className="rounded-xl border border-line bg-slate-50 p-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-sm font-semibold text-ink">Transferencia</p>
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slateText">
+                          <input type="checkbox" checked={draft?.enabled ?? true} onChange={(event) => updateDraftEnabled(type, event.target.checked)} className="h-4 w-4 rounded border-line text-brand" disabled={isPending} />
+                          Visible
+                        </label>
+                      </div>
+                      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                        <select value={draft?.bank_account_type ?? "clabe"} onChange={(event) => updateBankDraft("bank_account_type", event.target.value)} className="rounded-xl border border-line bg-white px-3 py-3 text-sm text-ink" disabled={isPending}>
+                          <option value="clabe">CLABE (18 dígitos)</option>
+                          <option value="card">Tarjeta (16 dígitos)</option>
+                        </select>
+                        <input value={draft?.bank_name ?? ""} onChange={(event) => updateBankDraft("bank_name", event.target.value)} placeholder="Banco" maxLength={80} className="rounded-xl border border-line bg-white px-3 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/15" disabled={isPending} />
+                        <input value={draft?.account_holder ?? ""} onChange={(event) => updateBankDraft("account_holder", event.target.value)} placeholder="Nombre del beneficiario" maxLength={120} className="rounded-xl border border-line bg-white px-3 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 sm:col-span-2" disabled={isPending} />
+                        <input value={draft?.value ?? ""} onChange={(event) => updateDraftLink(type, event.target.value)} inputMode="numeric" autoComplete="off" placeholder={placeholders.bank_transfer} className="rounded-xl border border-line bg-white px-3 py-3 font-mono text-sm text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 sm:col-span-2" disabled={isPending} />
+                      </div>
+                      <p className="mt-2 text-xs leading-5 text-slateText">Nunca ingreses CVV, NIP o vencimiento.</p>
+                      {errors[type] ? <p className="mt-2 text-sm text-error">{errors[type]}</p> : null}
+                    </div>
+                  );
+                }
+
                 return (
                   <div key={type} className="rounded-xl border border-line bg-slate-50 p-3">
                     <div className="flex items-center justify-between gap-3">
@@ -374,7 +413,10 @@ function createDraftLinks(links: ProfilePlateLinkItem[]) {
       type,
       value: existing ? getEditableValue(existing) : "",
       enabled: existing?.enabled ?? true,
-      sort_order: existing?.sort_order ?? index
+      sort_order: existing?.sort_order ?? index,
+      bank_account_type: existing?.bank_account_type ?? (type === "bank_transfer" ? "clabe" : undefined),
+      bank_name: existing?.bank_name ?? "",
+      account_holder: existing?.account_holder ?? ""
     };
   });
 }
@@ -384,11 +426,15 @@ function getEditableValue(link: ProfilePlateLinkItem) {
     return link.source_value;
   }
 
+  if (!link.url) {
+    return "";
+  }
+
   if (link.type === "whatsapp") {
     try {
       return new URL(link.url).pathname.replace(/\D/g, "");
     } catch {
-      return link.url;
+      return link.url ?? "";
     }
   }
 
@@ -396,11 +442,11 @@ function getEditableValue(link: ProfilePlateLinkItem) {
     try {
       return new URL(link.url).searchParams.get("placeid") ?? link.url;
     } catch {
-      return link.url;
+      return link.url ?? "";
     }
   }
 
-  return link.url;
+  return link.url ?? "";
 }
 
 function getStatusLabel(status: string) {
