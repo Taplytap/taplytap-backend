@@ -35,3 +35,11 @@ test("no objeto y campo trampa", () => {
   const r = validateEarlyAccess({ businessName: "Bot", whatsapp: "3312345678", plan: "pro", website: "http://x" });
   assert.ok(r.ok && r.honeypot === true);
 });
+
+test("el nombre del negocio se mide en caracteres, no en unidades UTF-16", () => {
+  const single = validateEarlyAccess({ businessName: "🍕", whatsapp: "3312345678", plan: "basico" });
+  assert.ok(!single.ok);
+  assert.ok(!single.ok && single.errors.businessName);
+  const pair = validateEarlyAccess({ businessName: "🍕🍕", whatsapp: "3312345678", plan: "basico" });
+  assert.ok(pair.ok);
+});

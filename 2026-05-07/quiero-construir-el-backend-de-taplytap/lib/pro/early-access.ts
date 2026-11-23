@@ -33,7 +33,8 @@ export function normalizeWhatsapp(raw: string): string | null {
 function normalizeBusinessName(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  return trimmed.length >= 2 && trimmed.length <= 80 ? trimmed : null;
+  const length = Array.from(trimmed).length;
+  return length >= 2 && length <= 80 ? trimmed : null;
 }
 
 function normalizePlateCode(value: unknown): string | null {

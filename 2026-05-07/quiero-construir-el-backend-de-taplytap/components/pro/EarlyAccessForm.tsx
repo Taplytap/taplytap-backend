@@ -24,12 +24,13 @@ const PRO_WHATSAPP = process.env.NEXT_PUBLIC_PRO_WHATSAPP || "523327940448";
 export function EarlyAccessForm({ goal, plan, plans, plateCode, source, utm }: EarlyAccessFormProps) {
   const sectionRef = useRef<HTMLElement>(null);
   const firstFieldRef = useRef<HTMLInputElement>(null);
+  const whatsappFieldRef = useRef<HTMLInputElement>(null);
   const [inView, setInView] = useState(false);
   const [businessName, setBusinessName] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const [code, setCode] = useState(plateCode ?? "");
   const [website, setWebsite] = useState("");
-  const { submit, submitting, done, fieldErrors, generalError, clearFieldError } = useEarlyAccessSubmit();
+  const { submit, submitting, done, fieldErrors, generalError, errorFocusTick, clearFieldError } = useEarlyAccessSubmit();
   const goalChip = getGoal(goal).chip;
   const planName = plans.find((p) => p.id === plan)?.name ?? plan;
 
@@ -40,6 +41,14 @@ export function EarlyAccessForm({ goal, plan, plans, plateCode, source, utm }: E
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (errorFocusTick === 0) return;
+    if (fieldErrors.businessName) firstFieldRef.current?.focus();
+    else if (fieldErrors.whatsapp) whatsappFieldRef.current?.focus();
+    // Solo al llegar nuevos errores del envío, no al editar (clearFieldError).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [errorFocusTick]);
 
   function goToForm() {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -76,6 +85,7 @@ export function EarlyAccessForm({ goal, plan, plans, plateCode, source, utm }: E
                   error={fieldErrors.businessName}
                 />
                 <Field
+                  inputRef={whatsappFieldRef}
                   label="Tu WhatsApp"
                   name="whatsapp"
                   type="tel"
