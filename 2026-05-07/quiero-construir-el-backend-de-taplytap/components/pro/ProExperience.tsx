@@ -1,0 +1,96 @@
+"use client";
+
+import { useState } from "react";
+import { Calculator } from "@/components/pro/Calculator";
+import { GoalPicker } from "@/components/pro/GoalPicker";
+import { HowItWorks } from "@/components/pro/HowItWorks";
+import { PlanCards } from "@/components/pro/PlanCards";
+import { PlateStage } from "@/components/pro/PlateStage";
+import { PowerSwitch } from "@/components/pro/PowerSwitch";
+import { Reveal } from "@/components/pro/Reveal";
+import { getGoal, type GoalId } from "@/lib/pro/goals";
+import { recommendedPlan, type Plan, type PlanId } from "@/lib/pro/plans";
+
+type ProExperienceProps = {
+  initialGoal: GoalId;
+  plans: Plan[];
+  // Se usan en el formulario de acceso anticipado (siguiente tarea).
+  plateCode: string | null;
+  source: "base" | "anuncio";
+  utm: Record<string, string>;
+};
+
+const DIMMED = "transition-opacity duration-500 ease-suave";
+
+export function ProExperience(props: ProExperienceProps) {
+  const [on, setOn] = useState(true);
+  const [goalId, setGoalId] = useState<GoalId>(props.initialGoal);
+  const [pickedPlan, setPickedPlan] = useState<PlanId | null>(null);
+  const goal = getGoal(goalId);
+  const recommended = recommendedPlan(goalId);
+
+  function chooseGoal(next: GoalId) {
+    setGoalId(next);
+    const url = new URL(window.location.href);
+    url.searchParams.set("objetivo", next);
+    window.history.replaceState(null, "", url);
+  }
+
+  return (
+    <>
+      <p key={`sub-${goal.id}`} className="tt-subir mt-4 max-w-[34ch] text-[16px] leading-[1.5] text-humo lg:mt-6 lg:text-[19px]">
+        {goal.sub}
+      </p>
+
+      <div className="mt-7 w-full lg:col-start-2 lg:row-span-3 lg:row-start-1 lg:mt-0 lg:max-w-[540px] lg:self-center">
+        <div className={`${DIMMED} ${on ? "opacity-100" : "opacity-70"}`}>
+          <PlateStage on={on} message={goal.message} />
+        </div>
+        <div className="mt-5 flex items-center gap-3 lg:mt-8 lg:gap-4">
+          <PowerSwitch on={on} onChange={setOn} />
+          <p aria-live="polite" className="text-[13px] leading-[1.3] text-humo lg:text-[15px]">
+            <b className="block text-[14px] font-semibold text-tinta lg:text-[16px]">{on ? "Encendida" : "Apagada"}</b>
+            {on ? "Junta clientes y les escribe" : "Solo manda a Google"}
+          </p>
+        </div>
+      </div>
+
+      <fieldset
+        disabled={!on}
+        className={`m-0 mt-8 min-w-0 border-0 p-0 lg:mt-10 ${DIMMED} ${on ? "opacity-100" : "opacity-40"}`}
+      >
+        <legend className="p-0 text-[13px] font-semibold tracking-[.02em] text-tinta lg:text-[14px]">
+          Elige qué quieres lograr
+        </legend>
+        <div className="mt-3">
+          <GoalPicker value={goalId} onChange={chooseGoal} />
+        </div>
+        <p key={`proof-${goal.id}`} className="tt-subir mt-4 flex max-w-[40ch] gap-2.5 text-[14px] leading-[1.45] text-humo lg:text-[15px]">
+          <span aria-hidden="true" className="mt-[7px] h-1.5 w-1.5 flex-none rounded-full bg-lima shadow-[0_0_0_3px_var(--tt-brillo)]" />
+          {goal.proof}
+        </p>
+      </fieldset>
+
+      <div className="mt-20 flex flex-col gap-20 lg:col-span-2 lg:mt-32 lg:gap-28">
+        <HowItWorks />
+        <Reveal>
+          <Calculator />
+        </Reveal>
+        <Reveal>
+          <PlanCards
+            plans={props.plans}
+            recommended={recommended}
+            selected={pickedPlan ?? recommended}
+            onSelect={setPickedPlan}
+          />
+          <a
+            href="https://taplytap.io"
+            className="mt-6 inline-flex min-h-[44px] items-center text-[14px] font-medium text-tinta underline decoration-[var(--tt-humo)] underline-offset-4 transition-colors duration-300 ease-suave hover:decoration-tinta focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tinta"
+          >
+            ¿Aún no tienes placa? Consíguela aquí
+          </a>
+        </Reveal>
+      </div>
+    </>
+  );
+}

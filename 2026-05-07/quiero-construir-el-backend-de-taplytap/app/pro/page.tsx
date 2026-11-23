@@ -1,25 +1,53 @@
 import type { Metadata } from "next";
-import { HeroStage } from "@/components/pro/HeroStage";
+import { ProExperience } from "@/components/pro/ProExperience";
 import { ProNav } from "@/components/pro/ProNav";
-import { getGoal, parseGoal } from "@/lib/pro/goals";
+import { parseGoal } from "@/lib/pro/goals";
+import { getPlans } from "@/lib/pro/plans";
+import { isValidCode, normalizeCode } from "@/lib/security";
 
 export const metadata: Metadata = {
   title: "TaplyTap Pro: enciende tu placa",
   description: "Tu placa junta a tus clientes y les vuelve a escribir por WhatsApp."
 };
 
+type SearchParams = Record<string, string | string[] | undefined>;
+
 type PageProps = {
-  searchParams?: { objetivo?: string | string[] };
+  searchParams?: SearchParams;
 };
 
-export default function ProPage({ searchParams }: PageProps) {
-  const goal = getGoal(parseGoal(searchParams?.objetivo));
+const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"] as const;
+const UTM_MAX_LENGTH = 120;
+
+function single(value: string | string[] | undefined): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function readPlateCode(value: string | string[] | undefined): string | null {
+  const raw = single(value);
+  if (raw === undefined) return null;
+  const code = normalizeCode(raw);
+  return isValidCode(code) ? code : null;
+}
+
+function readUtm(searchParams: SearchParams): Record<string, string> {
+  const utm: Record<string, string> = {};
+  for (const key of UTM_KEYS) {
+    const value = single(searchParams[key])?.trim().slice(0, UTM_MAX_LENGTH);
+    if (value) utm[key] = value;
+  }
+  return utm;
+}
+
+export default function ProPage({ searchParams = {} }: PageProps) {
+  const plateCode = readPlateCode(searchParams.placa);
+  const source = plateCode || single(searchParams.origen) === "base" ? "base" : "anuncio";
 
   return (
     <>
       <ProNav />
       <main className="mx-auto w-full max-w-6xl px-5 pb-16 pt-6 lg:px-10 lg:pb-28 lg:pt-20">
-        <section className="grid items-center gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,540px)] lg:gap-16">
+        <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,540px)] lg:gap-x-16">
           <div>
             <p className="inline-flex rounded-full bg-[var(--tt-cascara)] px-2.5 py-[5px] text-[10px] font-semibold tracking-[.18em] text-humo shadow-[0_0_0_1px_var(--tt-pelo)] lg:px-3.5 lg:py-1.5 lg:text-[11px]">
               PARA QUIEN YA TIENE PLACA
@@ -30,10 +58,15 @@ export default function ProPage({ searchParams }: PageProps) {
                 Enciéndela.
               </em>
             </h1>
-            <p className="mt-4 max-w-[34ch] text-[16px] leading-[1.5] text-humo lg:mt-6 lg:text-[19px]">{goal.sub}</p>
           </div>
-          <HeroStage message={goal.message} />
-        </section>
+          <ProExperience
+            initialGoal={parseGoal(searchParams.objetivo)}
+            plans={getPlans(process.env.PRO_PLAN_PRICES)}
+            plateCode={plateCode}
+            source={source}
+            utm={readUtm(searchParams)}
+          />
+        </div>
       </main>
     </>
   );
