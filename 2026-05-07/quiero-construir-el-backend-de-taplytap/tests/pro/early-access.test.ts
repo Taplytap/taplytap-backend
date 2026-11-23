@@ -16,7 +16,7 @@ test("registro válido", () => {
     goal: "inactivos", plan: "intermedio", source: "base", utm: { utm_source: "meta", otra: "x" } });
   assert.ok(r.ok);
   assert.deepEqual(r.ok && r.lead, { businessName: "Café Roma", whatsapp: "3312345678", plateCode: "yt2hzp9c",
-    goal: "inactivos", plan: "intermedio", source: "base", utm: { utm_source: "meta" } });
+    goal: "inactivos", plan: "intermedio", source: "base", utm: { utm_source: "meta" }, hasPlate: true });
 });
 
 test("errores por campo", () => {
@@ -42,4 +42,18 @@ test("el nombre del negocio se mide en caracteres, no en unidades UTF-16", () =>
   assert.ok(!single.ok && single.errors.businessName);
   const pair = validateEarlyAccess({ businessName: "🍕🍕", whatsapp: "3312345678", plan: "basico" });
   assert.ok(pair.ok);
+});
+
+test("sin placa: hasPlate false y el código se descarta aunque llegue", () => {
+  const r = validateEarlyAccess({ businessName: "Café Roma", whatsapp: "3312345678", plan: "basico", hasPlate: false, plateCode: "yt2hzp9c" });
+  assert.ok(r.ok);
+  assert.equal(r.ok && r.lead.hasPlate, false);
+  assert.equal(r.ok && r.lead.plateCode, null);
+});
+
+test("hasPlate que no es booleano false cuenta como con placa", () => {
+  for (const hasPlate of ["false", 0, null, undefined, true]) {
+    const r = validateEarlyAccess({ businessName: "Café Roma", whatsapp: "3312345678", plan: "basico", hasPlate, plateCode: "yt2hzp9c" });
+    assert.ok(r.ok && r.lead.hasPlate === true && r.lead.plateCode === "yt2hzp9c");
+  }
 });

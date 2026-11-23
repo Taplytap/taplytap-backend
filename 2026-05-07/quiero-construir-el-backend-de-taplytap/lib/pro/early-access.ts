@@ -11,6 +11,7 @@ export type EarlyAccessLead = {
   goal: GoalId;
   plan: PlanId;
   source: LeadSource;
+  hasPlate: boolean;
   utm: Record<string, string>;
 };
 
@@ -76,6 +77,7 @@ export function validateEarlyAccess(input: unknown):
   }
 
   const honeypot = typeof body.website === "string" && body.website.trim() !== "";
+  const hasPlate = body.hasPlate !== false;
 
   return {
     ok: true,
@@ -83,10 +85,11 @@ export function validateEarlyAccess(input: unknown):
     lead: {
       businessName,
       whatsapp,
-      plateCode: normalizePlateCode(body.plateCode),
+      plateCode: hasPlate ? normalizePlateCode(body.plateCode) : null,
       goal: typeof body.goal === "string" ? parseGoal(body.goal) : DEFAULT_GOAL,
       plan,
       source: body.source === "base" ? "base" : "anuncio",
+      hasPlate,
       utm: normalizeUtm(body.utm),
     },
   };

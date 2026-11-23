@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { ArrowCircle, PILL_CLASS } from "@/components/pro/ArrowPill";
 
-export function EarlyAccessSuccess({ whatsappHref }: { whatsappHref: string }) {
+export function EarlyAccessSuccess({ whatsappHref, detail }: { whatsappHref: string; detail: string }) {
   const titleRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -24,7 +24,7 @@ export function EarlyAccessSuccess({ whatsappHref }: { whatsappHref: string }) {
       >
         Listo, estás en la lista.
       </h3>
-      <p className="mt-2 max-w-[38ch] text-[16px] leading-[1.5] text-humo">Te escribimos por WhatsApp para encender tu placa.</p>
+      <p className="mt-2 max-w-[38ch] text-[16px] leading-[1.5] text-humo">{detail}</p>
       <a href={whatsappHref} target="_blank" rel="noopener noreferrer" className={`${PILL_CLASS} mt-6 w-full sm:w-auto`}>
         Escribirnos ahora
         <ArrowCircle />

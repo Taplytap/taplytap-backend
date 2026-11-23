@@ -4,15 +4,19 @@ import { useState } from "react";
 import { Calculator } from "@/components/pro/Calculator";
 import { EarlyAccessForm } from "@/components/pro/EarlyAccessForm";
 import { GoalPicker } from "@/components/pro/GoalPicker";
+import { HeroHeadline } from "@/components/pro/HeroHeadline";
 import { HowItWorks } from "@/components/pro/HowItWorks";
 import { PlanCards } from "@/components/pro/PlanCards";
 import { PlateStage } from "@/components/pro/PlateStage";
 import { PowerSwitch } from "@/components/pro/PowerSwitch";
 import { Reveal } from "@/components/pro/Reveal";
+import { AUDIENCE_PARAM, DEFAULT_AUDIENCE, type Audience } from "@/lib/pro/audience";
+import { AUDIENCE_COPY } from "@/lib/pro/audience-copy";
 import { getGoal, type GoalId } from "@/lib/pro/goals";
 import { recommendedPlan, type Plan, type PlanId } from "@/lib/pro/plans";
 
 type ProExperienceProps = {
+  initialAudience: Audience;
   initialGoal: GoalId;
   plans: Plan[];
   plateCode: string | null;
@@ -22,23 +26,40 @@ type ProExperienceProps = {
 
 const DIMMED = "transition-opacity duration-500 ease-suave";
 
+function replaceParam(key: string, value: string | null) {
+  const url = new URL(window.location.href);
+  if (value === null) url.searchParams.delete(key);
+  else url.searchParams.set(key, value);
+  window.history.replaceState(null, "", url);
+}
+
 export function ProExperience(props: ProExperienceProps) {
+  const [audience, setAudience] = useState<Audience>(props.initialAudience);
+  const [audienceChanged, setAudienceChanged] = useState(false);
   const [on, setOn] = useState(true);
   const [goalId, setGoalId] = useState<GoalId>(props.initialGoal);
   const [pickedPlan, setPickedPlan] = useState<PlanId | null>(null);
   const goal = getGoal(goalId);
   const recommended = recommendedPlan(goalId);
   const selectedPlan = pickedPlan ?? recommended;
+  const copy = AUDIENCE_COPY[audience];
+
+  function chooseAudience(next: Audience) {
+    if (next === audience) return;
+    setAudience(next);
+    setAudienceChanged(true);
+    replaceParam(AUDIENCE_PARAM, next === DEFAULT_AUDIENCE ? null : next);
+  }
 
   function chooseGoal(next: GoalId) {
     setGoalId(next);
-    const url = new URL(window.location.href);
-    url.searchParams.set("objetivo", next);
-    window.history.replaceState(null, "", url);
+    replaceParam("objetivo", next);
   }
 
   return (
     <>
+      <HeroHeadline audience={audience} animate={audienceChanged} onAudienceChange={chooseAudience} />
+
       <p key={`sub-${goal.id}`} className="tt-subir mt-4 max-w-[34ch] text-[16px] leading-[1.5] text-humo lg:mt-6 lg:text-[19px]">
         {goal.sub}
       </p>
@@ -51,7 +72,7 @@ export function ProExperience(props: ProExperienceProps) {
           <PowerSwitch on={on} onChange={setOn} />
           <p aria-live="polite" className="text-[13px] leading-[1.3] text-humo lg:text-[15px]">
             <b className="block text-[14px] font-semibold text-tinta lg:text-[16px]">{on ? "Encendida" : "Apagada"}</b>
-            {on ? "Junta clientes y les escribe" : "Solo manda a Google"}
+            {on ? "Junta clientes y les escribe" : copy.offDetail}
           </p>
         </div>
       </div>
@@ -73,7 +94,7 @@ export function ProExperience(props: ProExperienceProps) {
       </fieldset>
 
       <div className="mt-20 flex flex-col gap-20 pb-12 lg:col-span-2 lg:mt-32 lg:gap-28 lg:pb-0">
-        <HowItWorks />
+        <HowItWorks steps={copy.steps} />
         <Reveal>
           <Calculator />
         </Reveal>
@@ -84,14 +105,9 @@ export function ProExperience(props: ProExperienceProps) {
             selected={selectedPlan}
             onSelect={setPickedPlan}
           />
-          <a
-            href="https://taplytap.io"
-            className="mt-6 inline-flex min-h-[44px] items-center text-[14px] font-medium text-tinta underline decoration-[var(--tt-humo)] underline-offset-4 transition-colors duration-300 ease-suave hover:decoration-tinta focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tinta"
-          >
-            ¿Aún no tienes placa? Consíguela aquí
-          </a>
         </Reveal>
         <EarlyAccessForm
+          audience={audience}
           goal={goalId}
           plan={selectedPlan}
           plans={props.plans}

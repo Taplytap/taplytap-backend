@@ -7,7 +7,8 @@ import { trackLead } from "@/lib/pro/pixel";
 export type EarlyAccessPayload = {
   businessName: string;
   whatsapp: string;
-  plateCode: string | null;
+  plateCode?: string | null;
+  hasPlate: boolean;
   goal: string;
   plan: string;
   source: "base" | "anuncio";

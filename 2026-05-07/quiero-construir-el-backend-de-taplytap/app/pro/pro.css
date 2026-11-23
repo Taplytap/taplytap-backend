@@ -41,6 +41,22 @@
   }
 }
 
+@keyframes tt-parpadeo {
+  0%,
+  45% {
+    opacity: 1;
+  }
+
+  55%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.tt-pro .tt-cursor {
+  animation: tt-parpadeo 1s steps(1, end) infinite;
+}
+
 .tt-pro .tt-subir {
   animation: tt-subir 0.7s var(--tt-suave) both;
 }

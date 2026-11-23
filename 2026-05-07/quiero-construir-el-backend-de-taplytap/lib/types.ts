@@ -62,6 +62,7 @@ export type ProEarlyAccess = {
   goal: string;
   plan: string;
   source: string;
+  has_plate: boolean;
   utm: Record<string, string>;
   user_agent: string | null;
   ip_hash: string | null;
@@ -250,6 +251,7 @@ export type Database = {
           goal: string;
           plan: string;
           source: string;
+          has_plate?: boolean;
         };
         Update: never;
         Relationships: [];

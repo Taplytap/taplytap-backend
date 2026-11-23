@@ -6,6 +6,7 @@ create table if not exists public.pro_early_access (
   goal text not null check (goal in ('regresen', 'inactivos', 'dias-muertos', 'cumpleanos')),
   plan text not null check (plan in ('basico', 'intermedio', 'pro')),
   source text not null check (source in ('base', 'anuncio')),
+  has_plate boolean not null default true,
   utm jsonb not null default '{}'::jsonb,
   user_agent text,
   ip_hash text,

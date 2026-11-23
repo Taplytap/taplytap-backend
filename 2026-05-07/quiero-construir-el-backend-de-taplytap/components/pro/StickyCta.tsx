@@ -3,11 +3,12 @@
 import { ArrowCircle, PILL_CLASS } from "@/components/pro/ArrowPill";
 
 type StickyCtaProps = {
+  label: string;
   hidden: boolean;
   onClick(): void;
 };
 
-export function StickyCta({ hidden, onClick }: StickyCtaProps) {
+export function StickyCta({ label, hidden, onClick }: StickyCtaProps) {
   return (
     <div
       aria-hidden={hidden || undefined}
@@ -22,7 +23,7 @@ export function StickyCta({ hidden, onClick }: StickyCtaProps) {
           tabIndex={hidden ? -1 : undefined}
           className={`${PILL_CLASS} w-full lg:w-auto ${hidden ? "" : "pointer-events-auto"}`}
         >
-          Quiero acceso anticipado
+          {label}
           <ArrowCircle />
         </button>
       </div>

@@ -7,6 +7,7 @@ export type EarlyAccessRow = {
   goal: string;
   plan: string;
   source: string;
+  has_plate: boolean;
   utm: Record<string, string>;
   user_agent: string | null;
   ip_hash: string | null;
@@ -60,6 +61,7 @@ export async function handleEarlyAccess(
     goal: lead.goal,
     plan: lead.plan,
     source: lead.source,
+    has_plate: lead.hasPlate,
     utm: lead.utm,
     user_agent: meta.userAgent,
     ip_hash: meta.ipHash,

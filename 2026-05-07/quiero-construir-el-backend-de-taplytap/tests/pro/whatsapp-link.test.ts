@@ -12,3 +12,9 @@ test("arma el enlace de WhatsApp", () => {
 test("limpia el teléfono", () => {
   assert.ok(buildWhatsappLink({ phone: "+52 33 2794 0448", businessName: "X", goalChip: "Y", planName: "Z" }).startsWith("https://wa.me/523327940448?"));
 });
+
+test("arma el texto para quien aún no tiene placa", () => {
+  const url = buildWhatsappLink({ phone: "523327940448", businessName: "Café Roma", goalChip: "Que regresen más", planName: "Básico", hasPlate: false });
+  assert.equal(decodeURIComponent(url.split("text=")[1]),
+    "Hola, soy de Café Roma. Aún no tengo placa y quiero TaplyTap Pro. Objetivo: Que regresen más. Plan: Básico.");
+});

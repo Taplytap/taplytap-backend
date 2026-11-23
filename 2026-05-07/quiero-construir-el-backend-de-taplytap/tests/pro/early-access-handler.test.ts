@@ -34,10 +34,19 @@ test("guarda un registro válido", async () => {
     goal: "inactivos",
     plan: "intermedio",
     source: "base",
+    has_plate: true,
     utm: {},
     user_agent: "ua",
     ip_hash: "h1",
   });
+});
+
+test("guarda has_plate false para quien aún no tiene placa", async () => {
+  const { deps, rows } = fakeDeps();
+  await handleEarlyAccess({ ...good, hasPlate: false, plateCode: "yt2hzp9c" }, meta, deps);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].has_plate, false);
+  assert.equal(rows[0].plate_code, null);
 });
 
 test("inválido responde 400 y no guarda", async () => {
