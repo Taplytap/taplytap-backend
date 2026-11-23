@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import type { EarlyAccessErrors } from "@/lib/pro/early-access";
+import { trackLead } from "@/lib/pro/pixel";
 
 export type EarlyAccessPayload = {
   businessName: string;
@@ -36,6 +37,7 @@ export function useEarlyAccessSubmit() {
   function applyResponse(status: number, data: Record<string, unknown> | null) {
     if (status === 200 && data?.ok === true) {
       setDone(true);
+      trackLead();
       return;
     }
     const errors = readRecord(data?.errors);
