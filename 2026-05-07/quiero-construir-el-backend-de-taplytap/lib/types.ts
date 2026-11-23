@@ -54,6 +54,20 @@ export type BoostFeedback = {
   created_at: string;
 };
 
+export type ProEarlyAccess = {
+  id: string;
+  business_name: string;
+  whatsapp: string;
+  plate_code: string | null;
+  goal: string;
+  plan: string;
+  source: string;
+  utm: Record<string, string>;
+  user_agent: string | null;
+  ip_hash: string | null;
+  created_at: string;
+};
+
 export type BoostSubscription = {
   id: string;
   user_id: string;
@@ -227,6 +241,18 @@ export type Database = {
             referencedColumns: ["id"];
           }
         ];
+      };
+      pro_early_access: {
+        Row: ProEarlyAccess;
+        Insert: Partial<Omit<ProEarlyAccess, "id" | "created_at">> & {
+          business_name: string;
+          whatsapp: string;
+          goal: string;
+          plan: string;
+          source: string;
+        };
+        Update: never;
+        Relationships: [];
       };
       boost_subscriptions: {
         Row: BoostSubscription;
