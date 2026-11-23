@@ -1,0 +1,55 @@
+@import url("https://fonts.googleapis.com/css2?family=Cal+Sans&family=Geist:wght@400;500;600&display=swap");
+
+.tt-pro {
+  --tt-tinta: #0A0A0A;
+  --tt-papel: #FFFFFF;
+  --tt-lima: #D2FF3A;
+  --tt-humo: #7B7B76;
+  --tt-noche: #120D1C;
+  --tt-pelo: rgba(0, 0, 0, 0.07);
+  --tt-cascara: rgba(0, 0, 0, 0.045);
+  --tt-apagado: #E3E3DF;
+  --tt-brillo: rgba(205, 255, 40, 0.6);
+  --tt-placa: #0B5FE8;
+  --tt-suave: cubic-bezier(0.32, 0.72, 0, 1);
+  --tt-rebote: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --font-display: "Cal Sans", system-ui, sans-serif;
+  --font-texto: "Geist", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.tt-pro[data-tema="noche"] {
+  --tt-papel: #120D1C;
+  --tt-tinta: #F6F1FF;
+  --tt-humo: #A99FBE;
+  --tt-pelo: rgba(255, 255, 255, 0.12);
+  --tt-cascara: rgba(255, 255, 255, 0.07);
+  --tt-apagado: #2C2440;
+  --tt-brillo: rgba(205, 255, 40, 0.4);
+}
+
+@keyframes tt-subir {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.tt-pro .tt-subir {
+  animation: tt-subir 0.7s var(--tt-suave) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tt-pro *,
+  .tt-pro *::before,
+  .tt-pro *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

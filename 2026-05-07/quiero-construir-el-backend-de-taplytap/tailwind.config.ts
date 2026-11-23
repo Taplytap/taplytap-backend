@@ -19,7 +19,21 @@ const config: Config = {
         success: "#10B981",
         error: "#EF4444",
         mint: "#006DFF",
-        coral: "#EF4444"
+        coral: "#EF4444",
+        tinta: "var(--tt-tinta)",
+        papel: "var(--tt-papel)",
+        lima: "var(--tt-lima)",
+        humo: "var(--tt-humo)",
+        noche: "var(--tt-noche)",
+        placa: "var(--tt-placa)"
+      },
+      fontFamily: {
+        display: ["var(--font-display)"],
+        texto: ["var(--font-texto)"]
+      },
+      transitionTimingFunction: {
+        suave: "var(--tt-suave)",
+        rebote: "var(--tt-rebote)"
       }
     }
   },
