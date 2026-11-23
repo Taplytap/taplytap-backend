@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Calculator } from "@/components/pro/Calculator";
+import { EarlyAccessForm } from "@/components/pro/EarlyAccessForm";
 import { GoalPicker } from "@/components/pro/GoalPicker";
 import { HowItWorks } from "@/components/pro/HowItWorks";
 import { PlanCards } from "@/components/pro/PlanCards";
@@ -14,7 +15,6 @@ import { recommendedPlan, type Plan, type PlanId } from "@/lib/pro/plans";
 type ProExperienceProps = {
   initialGoal: GoalId;
   plans: Plan[];
-  // Se usan en el formulario de acceso anticipado (siguiente tarea).
   plateCode: string | null;
   source: "base" | "anuncio";
   utm: Record<string, string>;
@@ -28,6 +28,7 @@ export function ProExperience(props: ProExperienceProps) {
   const [pickedPlan, setPickedPlan] = useState<PlanId | null>(null);
   const goal = getGoal(goalId);
   const recommended = recommendedPlan(goalId);
+  const selectedPlan = pickedPlan ?? recommended;
 
   function chooseGoal(next: GoalId) {
     setGoalId(next);
@@ -71,7 +72,7 @@ export function ProExperience(props: ProExperienceProps) {
         </p>
       </fieldset>
 
-      <div className="mt-20 flex flex-col gap-20 lg:col-span-2 lg:mt-32 lg:gap-28">
+      <div className="mt-20 flex flex-col gap-20 pb-12 lg:col-span-2 lg:mt-32 lg:gap-28 lg:pb-0">
         <HowItWorks />
         <Reveal>
           <Calculator />
@@ -80,7 +81,7 @@ export function ProExperience(props: ProExperienceProps) {
           <PlanCards
             plans={props.plans}
             recommended={recommended}
-            selected={pickedPlan ?? recommended}
+            selected={selectedPlan}
             onSelect={setPickedPlan}
           />
           <a
@@ -90,6 +91,14 @@ export function ProExperience(props: ProExperienceProps) {
             ¿Aún no tienes placa? Consíguela aquí
           </a>
         </Reveal>
+        <EarlyAccessForm
+          goal={goalId}
+          plan={selectedPlan}
+          plans={props.plans}
+          plateCode={props.plateCode}
+          source={props.source}
+          utm={props.utm}
+        />
       </div>
     </>
   );
