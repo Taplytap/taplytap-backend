@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 import type { BenefitInput } from "@/lib/pro/capture";
+import { isHttpsUrl } from "@/lib/pro/business-input";
 import { logServerError } from "@/lib/server-log";
 import { getRequestOrigin } from "@/lib/security";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -168,24 +169,28 @@ export async function listBenefits(db: Db, userId: string): Promise<Benefit[]> {
 }
 
 // Crea el negocio del dueño si todavía no existe (por ejemplo, prepara beneficios antes de encender).
-async function ensureBusiness(db: Db, userId: string): Promise<Business> {
+export async function ensureBusiness(db: Db, userId: string): Promise<Business> {
   const existing = await getOwnerBusiness(db, userId);
   if (existing) return existing;
 
-  const { data: plate } = await db
+  const { data: plate, error: plateError } = await db
     .from("qr_codes")
-    .select("business_name")
+    .select("business_name, destination_url")
     .eq("owner_user_id", userId)
     .eq("status", "active")
     .order("created_at", { ascending: true })
     .limit(1)
     .maybeSingle();
+  if (plateError) logServerError("pro/owner ensureBusiness plate", plateError);
   const plateName = Array.from((plate?.business_name ?? "").trim()).slice(0, 80).join("");
   const name = Array.from(plateName).length >= 2 ? plateName : DEFAULT_BUSINESS_NAME;
 
+  const destination = plate?.destination_url ?? null;
+  const reviewUrl = destination && isHttpsUrl(destination) ? destination : null;
+
   const { error } = await db
     .from("businesses")
-    .upsert({ owner_user_id: userId, name }, { onConflict: "owner_user_id", ignoreDuplicates: true });
+    .upsert({ owner_user_id: userId, name, google_review_url: reviewUrl }, { onConflict: "owner_user_id", ignoreDuplicates: true });
   if (error) {
     logServerError("pro/owner ensureBusiness", error);
     throw new Error("No se pudo crear el negocio.");
@@ -200,36 +205,23 @@ export async function createBenefit(
   userId: string,
   input: BenefitInput,
 ): Promise<{ ok: true; benefit: Benefit } | { ok: false; reason: "limit" | "error" }> {
-  let business: Business;
-  try {
-    business = await ensureBusiness(db, userId);
-  } catch (error) {
-    return failed("createBenefit business", error);
-  }
+  // Una sola transacción en la base: crea el negocio si falta, bloquea, aplica el tope e inserta.
+  const { data, error } = await db.rpc("pro_create_benefit", {
+    p_user_id: userId,
+    p_kind: input.kind,
+    p_title: input.title,
+    p_value: input.value,
+    p_is_active: input.isActive,
+  });
+  if (error) return failed("createBenefit rpc", error);
+  const row = data?.[0];
+  if (!row) return failed("createBenefit rpc", new Error("Respuesta vacía"));
+  if (row.limit_reached) return { ok: false, reason: "limit" };
+  if (!row.id) return failed("createBenefit rpc", new Error("Respuesta sin id"));
 
-  const { data: existing, error: listError } = await db
-    .from("benefits")
-    .select("sort_order")
-    .eq("business_id", business.id)
-    .order("sort_order", { ascending: false });
-  if (listError) return failed("createBenefit count", listError);
-  if ((existing?.length ?? 0) >= MAX_BENEFITS) return { ok: false, reason: "limit" };
-
-  const nextOrder = (existing?.[0]?.sort_order ?? -1) + 1;
-  const { data, error } = await db
-    .from("benefits")
-    .insert({
-      business_id: business.id,
-      kind: input.kind,
-      title: input.title,
-      value: input.value,
-      is_active: input.isActive,
-      sort_order: nextOrder,
-    })
-    .select("*")
-    .single();
-  if (error || !data) return failed("createBenefit insert", error);
-  return { ok: true, benefit: data };
+  const { data: benefit, error: readError } = await db.from("benefits").select("*").eq("id", row.id).single();
+  if (readError || !benefit) return failed("createBenefit read", readError);
+  return { ok: true, benefit };
 }
 
 export async function updateBenefit(

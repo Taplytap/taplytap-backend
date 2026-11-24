@@ -103,6 +103,27 @@ describe("beneficios del dueño", () => {
     assert.equal((await listBenefits(db, a)).length, 6);
   });
 
+  it("10 altas en paralelo: exactamente 6 entran, 6 sort_order distintos y un solo negocio", async () => {
+    const a = await newUser();
+    const results = await Promise.all(
+      Array.from({ length: 10 }, (_, i) => createBenefit(db, a, benefit(`Paralelo ${i}`))),
+    );
+    assert.equal(results.filter((r) => r.ok).length, 6);
+    assert.equal(results.filter((r) => !r.ok && r.reason === "limit").length, 4);
+    const rows = await listBenefits(db, a);
+    assert.equal(rows.length, 6);
+    assert.equal(new Set(rows.map((r) => r.sort_order)).size, 6);
+    const { count } = await db.from("businesses").select("id", { count: "exact", head: true }).eq("owner_user_id", a);
+    assert.equal(count, 1);
+  });
+
+  it("al crear el negocio copia el enlace https de la placa como enlace de reseñas", async () => {
+    const a = await newUser();
+    await createPlate(db, a, { destination_url: "https://g.page/r/tacos/review" });
+    await createBenefit(db, a, benefit());
+    assert.equal((await getOwnerBusiness(db, a))?.google_review_url, "https://g.page/r/tacos/review");
+  });
+
   it("otro dueño no puede editar ni borrar un beneficio ajeno", async () => {
     const a = await newUser();
     const b = await newUser();

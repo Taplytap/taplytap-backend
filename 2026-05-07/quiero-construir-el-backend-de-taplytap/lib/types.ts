@@ -484,6 +484,18 @@ export type Database = {
         Args: { p_user_id: string; p_code: string; p_mode: QrMode };
         Returns: { code: string; mode: QrMode; business_id: string | null }[];
       };
+      pro_create_benefit: {
+        Args: { p_user_id: string; p_kind: string; p_title: string; p_value: string; p_is_active: boolean };
+        Returns: {
+          id: string | null;
+          kind: string | null;
+          title: string | null;
+          value: string | null;
+          is_active: boolean | null;
+          sort_order: number | null;
+          limit_reached: boolean;
+        }[];
+      };
       pro_register_contact: {
         Args: {
           p_code: string;

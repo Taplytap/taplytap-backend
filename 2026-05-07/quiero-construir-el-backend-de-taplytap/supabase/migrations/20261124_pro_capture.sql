@@ -266,9 +266,84 @@ begin
 end;
 $$;
 
+-- Crea un beneficio del dueño de forma atómica: asegura el negocio, lo bloquea, aplica el tope
+-- de 6 y asigna sort_order, todo en una sola transacción. Con el tope alcanzado devuelve una
+-- fila con limit_reached = true y no inserta nada.
+create or replace function public.pro_create_benefit(
+  p_user_id uuid,
+  p_kind text,
+  p_title text,
+  p_value text,
+  p_is_active boolean
+)
+returns table (
+  id uuid,
+  kind text,
+  title text,
+  value text,
+  is_active boolean,
+  sort_order int,
+  limit_reached boolean
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+#variable_conflict use_column
+declare
+  v_plate_name text;
+  v_plate_url text;
+  v_name text;
+  v_business_id uuid;
+  v_count int;
+  v_next int;
+begin
+  select q.business_name, q.destination_url into v_plate_name, v_plate_url
+  from public.qr_codes q
+  where q.owner_user_id = p_user_id
+    and q.status = 'active'
+  order by q.created_at asc
+  limit 1;
+
+  v_name := left(btrim(coalesce(v_plate_name, '')), 80);
+  if char_length(v_name) < 2 then
+    v_name := 'Mi negocio';
+  end if;
+  if v_plate_url is null or v_plate_url !~ '^https://' then
+    v_plate_url := null;
+  end if;
+
+  insert into public.businesses as b (owner_user_id, name, google_review_url)
+  values (p_user_id, v_name, v_plate_url)
+  on conflict (owner_user_id) do nothing;
+
+  select b.id into v_business_id
+  from public.businesses b
+  where b.owner_user_id = p_user_id
+  for update;
+
+  select count(*)::int, coalesce(max(bn.sort_order), -1) + 1
+  into v_count, v_next
+  from public.benefits bn
+  where bn.business_id = v_business_id;
+
+  if v_count >= 6 then
+    return query select null::uuid, null::text, null::text, null::text, null::boolean, null::int, true;
+    return;
+  end if;
+
+  return query
+  insert into public.benefits as bn (business_id, kind, title, value, is_active, sort_order)
+  values (v_business_id, p_kind, p_title, p_value, p_is_active, v_next)
+  returning bn.id, bn.kind, bn.title, bn.value, bn.is_active, bn.sort_order, false;
+end;
+$$;
+
 revoke all on function public.pro_set_plate_mode(uuid, text, text) from public, anon, authenticated;
 revoke all on function public.pro_register_contact(text, text, text, text, date) from public, anon, authenticated;
 revoke all on function public.pro_record_visit(text, uuid) from public, anon, authenticated;
+revoke all on function public.pro_create_benefit(uuid, text, text, text, boolean) from public, anon, authenticated;
 grant execute on function public.pro_set_plate_mode(uuid, text, text) to service_role;
 grant execute on function public.pro_register_contact(text, text, text, text, date) to service_role;
 grant execute on function public.pro_record_visit(text, uuid) to service_role;
+grant execute on function public.pro_create_benefit(uuid, text, text, text, boolean) to service_role;
