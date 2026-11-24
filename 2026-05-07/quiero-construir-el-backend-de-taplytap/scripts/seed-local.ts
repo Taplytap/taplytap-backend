@@ -64,6 +64,59 @@ async function ensureBenefits(businessId: string) {
   if (error) fail("benefits", error.message);
 }
 
+const FIRST_NAMES = ["Ana", "Luis", "María", "Carlos", "Sofía", "Jorge", "Valeria", "Diego", "Fernanda", "Ricardo", "Paola", "Andrés", "Daniela", "Miguel", "Lucía", "Héctor", "Camila", "Rodrigo", "Ximena", "Emilio"];
+const LAST_NAMES = ["Pérez", "García", "Hernández", "López", "Martínez", "Ramírez", "Torres", "Flores", "Núñez", "Ortega", "Castillo", "Vega"];
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Fecha de hoy en Ciudad de México como [año, mes, día].
+function mexicoToday(): [number, number, number] {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const pick = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return [pick("year"), pick("month"), pick("day")];
+}
+
+// Unos 60 clientes con visitas variadas; borra y vuelve a crear los del negocio de prueba.
+async function ensureContacts(businessId: string) {
+  const { error: feedbackError } = await db.from("visit_feedback").delete().eq("business_id", businessId);
+  if (feedbackError) fail("visit_feedback (limpiar)", feedbackError.message);
+  const { error: deleteError } = await db.from("contacts").delete().eq("business_id", businessId);
+  if (deleteError) fail("contacts (limpiar)", deleteError.message);
+
+  const [, month, day] = mexicoToday();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const now = Date.now();
+  const rows = Array.from({ length: 60 }, (_, i) => {
+    const visits = i % 5 === 0 ? 1 : (i % 7) + 1;
+    const lastDaysAgo = i % 4 === 0 ? 31 + (i % 50) : i % 25;
+    let birthday: string | null = null;
+    if (i === 3) birthday = `1992-${pad(month)}-${pad(day)}`; // hoy
+    else if (i % 6 === 1) birthday = `${1975 + (i % 25)}-${pad(month)}-${pad(((i * 3) % 28) + 1)}`; // este mes
+    else if (i % 5 === 2) birthday = `${1975 + (i % 25)}-${pad(((i + month) % 12) + 1)}-${pad(((i * 5) % 28) + 1)}`;
+    return {
+      business_id: businessId,
+      name: `${FIRST_NAMES[i % FIRST_NAMES.length]} ${LAST_NAMES[(i * 3) % LAST_NAMES.length]}`,
+      whatsapp: `33${String(12340000 + i * 137).padStart(8, "0")}`,
+      email: i % 3 === 0 ? `cliente${i}@ejemplo.test` : null,
+      birthday,
+      opt_in: i % 8 !== 0,
+      opt_in_at: new Date(now - (lastDaysAgo + 20) * DAY_MS).toISOString(),
+      visit_count: visits,
+      created_at: new Date(now - (lastDaysAgo + visits * 9 + 10) * DAY_MS).toISOString(),
+      last_visit_at: new Date(now - lastDaysAgo * DAY_MS).toISOString(),
+    };
+  });
+  const { data, error } = await db.from("contacts").insert(rows).select("id, name");
+  if (error || !data) fail("contacts", error?.message);
+  const withFeedback = data.filter((_, i) => i === 5 || i === 20);
+  if (withFeedback.length === 2) {
+    const { error: insertError } = await db.from("visit_feedback").insert([
+      { business_id: businessId, contact_id: withFeedback[0].id, rating: 2, message: "Tardaron mucho en traer la cuenta." },
+      { business_id: businessId, contact_id: withFeedback[1].id, rating: 4, message: "Todo muy rico, solo faltó más variedad de postres." },
+    ]);
+    if (insertError) fail("visit_feedback", insertError.message);
+  }
+}
+
 async function ensurePlate(code: string, fields: Record<string, unknown>) {
   const { error } = await db.from("qr_codes").upsert({ code, status: "active", ...fields }, { onConflict: "code" });
   if (error) fail(`qr_codes ${code}`, error.message);
@@ -73,6 +126,7 @@ async function main() {
   const ownerId = await ensureOwner();
   const businessId = await ensureBusiness(ownerId);
   await ensureBenefits(businessId);
+  await ensureContacts(businessId);
   await ensurePlate("demo1234", {
     owner_user_id: ownerId,
     business_name: "Café Roma",

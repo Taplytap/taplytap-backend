@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { ClientsEntryCard } from "@/components/pro/owner/ClientsEntryCard";
 import { OwnerPanel } from "@/components/pro/owner/OwnerPanel";
 import type { OwnerBenefit, OwnerBusiness, OwnerPlate } from "@/components/pro/owner/types";
+import { contactTotal } from "@/lib/pro/contacts-server";
 import { getOwnerBusiness, listBenefits, requireOwner } from "@/lib/pro/owner";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
@@ -29,10 +31,11 @@ export default async function OwnerProPage() {
   }
 
   const db = createSupabaseAdminClient();
-  const [plates, business, benefitRows] = await Promise.all([
+  const [plates, business, benefitRows, clientsTotal] = await Promise.all([
     loadPlates(db, owner.userId),
     getOwnerBusiness(db, owner.userId),
     listBenefits(db, owner.userId),
+    contactTotal(db, owner.userId),
   ]);
 
   const benefits: OwnerBenefit[] = benefitRows.map((b) => ({
@@ -62,6 +65,9 @@ export default async function OwnerProPage() {
       </header>
       <div className="mt-8 lg:mt-12">
         <OwnerPanel plates={plates} benefits={benefits} business={ownerBusiness} />
+        <div className="mt-12 lg:mt-14">
+          <ClientsEntryCard total={clientsTotal} />
+        </div>
       </div>
     </main>
   );
