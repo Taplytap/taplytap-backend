@@ -9,3 +9,4 @@ coverage
 .env.test.local
 supabase/.temp
 supabase/.branches
+.next-local

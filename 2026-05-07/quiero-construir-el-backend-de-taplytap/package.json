@@ -12,7 +12,8 @@
     "test": "tsx --test 'tests/pro/**/*.test.ts'",
     "db:start": "bash scripts/db-local.sh start",
     "db:reset": "bash scripts/db-local.sh reset",
-    "test:db": "tsx --env-file=.env.test.local --test 'tests/db/**/*.db.test.ts'"
+    "test:db": "tsx --env-file=.env.test.local --test 'tests/db/**/*.db.test.ts'",
+    "dev:local": "bash scripts/dev-local.sh"
   },
   "dependencies": {
     "@supabase/ssr": "^0.5.2",
