@@ -1,0 +1,176 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { CaptureInput } from "@/lib/pro/capture";
+import { parseGiro, type GiroId } from "@/lib/pro/giros";
+import { isUuid } from "@/lib/pro/owner";
+import { logServerError } from "@/lib/server-log";
+import type { BenefitKind, Database } from "@/lib/types";
+
+// Acceso a datos del camino público de una placa en modo captura. Cada función recibe el
+// cliente admin y argumentos explícitos. Los beneficios con `value` solo salen de
+// registerContact y recordVisit (después de identificar al contacto); la vista previa nunca.
+
+type Db = SupabaseClient<Database>;
+
+export type PublicBenefit = { id: string; kind: BenefitKind; title: string };
+export type FullBenefit = PublicBenefit & { value: string };
+export type CapturePreview = { businessName: string; giro: GiroId; benefits: PublicBenefit[] };
+
+export type CaptureFailure = { ok: false; reason: "not_found" | "error" };
+
+type CapturePlate = { businessId: string };
+
+function failed(where: string, error: unknown): CaptureFailure {
+  logServerError(`pro/capture-server ${where}`, error);
+  return { ok: false, reason: "error" };
+}
+
+// Placa activa, en captura y con negocio. Si no, null (la ruta se comporta como "review").
+async function loadCapturePlate(db: Db, code: string): Promise<CapturePlate | null> {
+  const { data, error } = await db
+    .from("qr_codes")
+    .select("business_id, mode, status")
+    .eq("code", code)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data || data.status !== "active" || data.mode !== "capture" || !data.business_id) return null;
+  return { businessId: data.business_id };
+}
+
+async function loadActiveBenefits(db: Db, businessId: string): Promise<FullBenefit[]> {
+  const { data, error } = await db
+    .from("benefits")
+    .select("id, kind, title, value")
+    .eq("business_id", businessId)
+    .eq("is_active", true)
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  return (data ?? []).map((b) => ({ id: b.id, kind: b.kind, title: b.title, value: b.value }));
+}
+
+function withoutValue(benefit: FullBenefit): PublicBenefit {
+  return { id: benefit.id, kind: benefit.kind, title: benefit.title };
+}
+
+// Vista previa para la página /user/[code]. Cualquier falla devuelve null para que la placa
+// siga con su comportamiento de siempre en vez de romper el escaneo.
+export async function getCapturePreview(db: Db, code: string): Promise<CapturePreview | null> {
+  try {
+    const plate = await loadCapturePlate(db, code);
+    if (!plate) return null;
+
+    const [businessResult, benefits] = await Promise.all([
+      db.from("businesses").select("name, giro").eq("id", plate.businessId).maybeSingle(),
+      loadActiveBenefits(db, plate.businessId),
+    ]);
+    if (businessResult.error) throw businessResult.error;
+    if (!businessResult.data || benefits.length === 0) return null;
+
+    return {
+      businessName: businessResult.data.name,
+      giro: parseGiro(businessResult.data.giro),
+      benefits: benefits.map(withoutValue),
+    };
+  } catch (error) {
+    logServerError("pro/capture-server getCapturePreview", error);
+    return null;
+  }
+}
+
+export async function registerContact(
+  db: Db,
+  code: string,
+  data: CaptureInput,
+): Promise<{ ok: true; contactId: string; benefits: FullBenefit[] } | CaptureFailure> {
+  try {
+    const plate = await loadCapturePlate(db, code);
+    if (!plate) return { ok: false, reason: "not_found" };
+    const benefits = await loadActiveBenefits(db, plate.businessId);
+    if (benefits.length === 0) return { ok: false, reason: "not_found" };
+
+    const { data: rows, error } = await db.rpc("pro_register_contact", {
+      p_code: code,
+      p_name: data.name,
+      p_whatsapp: data.whatsapp,
+      p_email: data.email,
+      p_birthday: data.birthday,
+    });
+    if (error) return failed("registerContact rpc", error);
+    const row = rows?.[0];
+    if (!row) return { ok: false, reason: "not_found" };
+    return { ok: true, contactId: row.contact_id, benefits };
+  } catch (error) {
+    return failed("registerContact", error);
+  }
+}
+
+export async function recordVisit(
+  db: Db,
+  code: string,
+  contactId: string,
+): Promise<
+  { ok: true; name: string; benefits: FullBenefit[]; googleReviewUrl: string | null } | CaptureFailure
+> {
+  if (!isUuid(contactId)) return { ok: false, reason: "not_found" };
+  try {
+    const plate = await loadCapturePlate(db, code);
+    if (!plate) return { ok: false, reason: "not_found" };
+
+    const { data: rows, error } = await db.rpc("pro_record_visit", { p_code: code, p_contact_id: contactId });
+    if (error) return failed("recordVisit rpc", error);
+    if (!rows?.[0]) return { ok: false, reason: "not_found" };
+
+    const [contactResult, businessResult, benefits] = await Promise.all([
+      db.from("contacts").select("name").eq("id", contactId).eq("business_id", plate.businessId).maybeSingle(),
+      db.from("businesses").select("google_review_url").eq("id", plate.businessId).maybeSingle(),
+      loadActiveBenefits(db, plate.businessId),
+    ]);
+    if (contactResult.error) throw contactResult.error;
+    if (businessResult.error) throw businessResult.error;
+    if (!contactResult.data) return { ok: false, reason: "not_found" };
+
+    return {
+      ok: true,
+      name: contactResult.data.name,
+      benefits,
+      googleReviewUrl: businessResult.data?.google_review_url ?? null,
+    };
+  } catch (error) {
+    return failed("recordVisit", error);
+  }
+}
+
+export async function saveFeedback(
+  db: Db,
+  code: string,
+  input: { contactId: string | null; rating: number; message: string | null },
+): Promise<{ ok: true } | CaptureFailure> {
+  try {
+    const plate = await loadCapturePlate(db, code);
+    if (!plate) return { ok: false, reason: "not_found" };
+
+    // Un contacto ajeno o inexistente no es error ni se revela: se guarda sin contacto.
+    let contactId: string | null = null;
+    if (input.contactId && isUuid(input.contactId)) {
+      const { data, error } = await db
+        .from("contacts")
+        .select("id")
+        .eq("id", input.contactId)
+        .eq("business_id", plate.businessId)
+        .maybeSingle();
+      if (error) throw error;
+      contactId = data?.id ?? null;
+    }
+
+    const { error } = await db.from("visit_feedback").insert({
+      business_id: plate.businessId,
+      contact_id: contactId,
+      rating: input.rating,
+      message: input.message,
+    });
+    if (error) throw error;
+    return { ok: true };
+  } catch (error) {
+    return failed("saveFeedback", error);
+  }
+}

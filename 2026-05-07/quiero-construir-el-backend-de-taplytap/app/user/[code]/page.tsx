@@ -2,7 +2,9 @@ import { headers } from "next/headers";
 import { unstable_noStore as noStore } from "next/cache";
 import { redirect } from "next/navigation";
 import { BoostRatingGate } from "@/components/BoostRatingGate";
+import { CapturePage } from "@/components/pro/capture/CapturePage";
 import { getSupportEmail } from "@/lib/env";
+import { getCapturePreview } from "@/lib/pro/capture-server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { hashIp, isSafeDestinationUrl, isValidCode, normalizeCode } from "@/lib/security";
@@ -68,6 +70,13 @@ export default async function UserQrPage({ params }: PageProps) {
         message="Esta placa necesita revisión. Contacta a soporte de TaplyTap para reactivarla."
       />
     );
+  }
+
+  if (qrCode.mode === "capture" && qrCode.business_id) {
+    const preview = await getCapturePreview(supabase, code);
+    if (preview) {
+      return <CapturePage code={code} {...preview} googleReviewUrl={null} />;
+    }
   }
 
   if (!qrCode.destination_url || !isSafeDestinationUrl(qrCode.destination_url)) {

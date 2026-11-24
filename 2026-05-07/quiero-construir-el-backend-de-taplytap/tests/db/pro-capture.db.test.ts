@@ -24,12 +24,12 @@ type VisitRow = { visit_count: number; counted: boolean };
 
 const setMode = (userId: string, code: string, mode: string) =>
   rpcRows<ModeRow>(db, "pro_set_plate_mode", { p_user_id: userId, p_code: code, p_mode: mode });
-const register = (code: string, whatsapp: string, name = "Ana Prueba") =>
+const register = (code: string, whatsapp: string, name = "Ana Prueba", email: string | null = null) =>
   rpcRows<ContactRow>(db, "pro_register_contact", {
     p_code: code,
     p_name: name,
     p_whatsapp: whatsapp,
-    p_email: null,
+    p_email: email,
     p_birthday: null,
   });
 const visit = (code: string, contactId: string) =>
@@ -101,9 +101,36 @@ describe("pro_register_contact", () => {
     assert.equal(again[0].contact_id, first[0].contact_id);
     assert.equal(again[0].is_new, false);
     const { data } = await db.from("contacts").select("name, opt_in, visit_count").eq("id", first[0].contact_id).single();
-    assert.equal(data?.name, "Ana Renombrada");
+    assert.equal(data?.name, "Ana Prueba");
     assert.equal(data?.opt_in, true);
     assert.equal(data?.visit_count, 1);
+  });
+
+  it("re-registrar con otro nombre o correo no pisa lo guardado; rellena un correo vacío", async () => {
+    const owner = await newUser();
+    const code = await createPlate(db, owner);
+    await setMode(owner, code, "capture");
+    const whatsapp = randomWhatsapp();
+    const [{ contact_id }] = await register(code, whatsapp, "Ana Prueba");
+    const past = new Date(Date.now() - 3_600_000).toISOString();
+    await db.from("contacts").update({ last_visit_at: past }).eq("id", contact_id);
+
+    await register(code, whatsapp, "Intruso Nuevo", "nuevo@example.test");
+    const filled = await db
+      .from("contacts")
+      .select("name, email, opt_in, opt_in_at, last_visit_at")
+      .eq("id", contact_id)
+      .single();
+    assert.equal(filled.data?.name, "Ana Prueba");
+    assert.equal(filled.data?.email, "nuevo@example.test");
+    assert.equal(filled.data?.opt_in, true);
+    assert.ok(new Date(filled.data?.last_visit_at ?? 0).getTime() > new Date(past).getTime());
+
+    await register(code, whatsapp, "Otro Nombre", "otro@example.test");
+    const kept = await db.from("contacts").select("name, email, opt_in_at").eq("id", contact_id).single();
+    assert.equal(kept.data?.name, "Ana Prueba");
+    assert.equal(kept.data?.email, "nuevo@example.test");
+    assert.equal(kept.data?.opt_in_at, filled.data?.opt_in_at);
   });
 
   it("diez llamadas en paralelo con el mismo WhatsApp: un solo renglón", async () => {

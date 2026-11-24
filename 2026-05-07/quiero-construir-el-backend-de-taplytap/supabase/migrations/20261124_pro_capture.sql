@@ -208,9 +208,13 @@ begin
     v_plate.business_id, p_name, p_whatsapp, p_email, p_birthday, true, now(), v_plate.id
   )
   on conflict (business_id, whatsapp) do update
-  set name = coalesce(excluded.name, c.name),
-      email = coalesce(excluded.email, c.email),
-      birthday = coalesce(excluded.birthday, c.birthday),
+  -- Quien ya está registrado no puede ser pisado por un tercero que conozca su WhatsApp:
+  -- nombre intacto, correo y cumpleaños solo se rellenan si estaban vacíos.
+  set name = c.name,
+      email = coalesce(c.email, excluded.email),
+      birthday = coalesce(c.birthday, excluded.birthday),
+      opt_in = c.opt_in or excluded.opt_in,
+      opt_in_at = coalesce(c.opt_in_at, excluded.opt_in_at),
       last_visit_at = now()
   returning c.id, c.business_id, (c.xmax = 0);
 end;
