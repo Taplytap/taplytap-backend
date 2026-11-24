@@ -13,6 +13,7 @@
     "db:start": "bash scripts/db-local.sh start",
     "db:reset": "bash scripts/db-local.sh reset",
     "test:db": "tsx --env-file=.env.test.local --test 'tests/db/**/*.db.test.ts'",
+    "test:http": "tsx --env-file=.env.test.local --test 'tests/http/**/*.http.test.ts'",
     "dev:local": "bash scripts/dev-local.sh",
     "seed:local": "tsx --env-file=.env.test.local scripts/seed-local.ts"
   },
