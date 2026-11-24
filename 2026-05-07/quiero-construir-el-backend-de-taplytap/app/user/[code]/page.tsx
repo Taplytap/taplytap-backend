@@ -2,7 +2,6 @@ import { headers } from "next/headers";
 import { unstable_noStore as noStore } from "next/cache";
 import { redirect } from "next/navigation";
 import { BoostRatingGate } from "@/components/BoostRatingGate";
-import { CapturePage } from "@/components/pro/capture/CapturePage";
 import { getSupportEmail } from "@/lib/env";
 import { getCapturePreview } from "@/lib/pro/capture-server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -75,7 +74,7 @@ export default async function UserQrPage({ params }: PageProps) {
   if (qrCode.mode === "capture" && qrCode.business_id) {
     const preview = await getCapturePreview(supabase, code);
     if (preview) {
-      return <CapturePage code={code} {...preview} googleReviewUrl={null} />;
+      redirect(`/c/${code}`);
     }
   }
 

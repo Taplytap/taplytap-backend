@@ -131,13 +131,28 @@ describe("recordVisit", () => {
     assert.deepEqual(await recordVisit(db, code, "no-es-uuid"), { ok: false, reason: "not_found" });
   });
 
-  it("devuelve nombre, beneficios con value y enlace de reseña", async () => {
+  it("devuelve beneficios con value y enlace de reseña, sin nombre ni datos de contacto", async () => {
     const { code } = await captureShop();
     const registered = await registerContact(db, code, person());
     assert.ok(registered.ok);
     const result = await recordVisit(db, code, registered.contactId);
     assert.ok(result.ok);
-    assert.equal(result.name, "Ana Prueba");
+    const serialized = JSON.stringify(result);
+    const whatsapp = randomWhatsapp();
+    const withEmail = await registerContact(db, code, {
+      ...person(whatsapp),
+      name: "Beatriz Secreta",
+      email: "beatriz.secreta@ejemplo.com",
+    });
+    assert.ok(withEmail.ok);
+    const other = await recordVisit(db, code, withEmail.contactId);
+    assert.ok(other.ok);
+    const otherSerialized = JSON.stringify(other);
+    for (const leaked of ["Beatriz", "Secreta", whatsapp, "beatriz.secreta@ejemplo.com"]) {
+      assert.ok(!otherSerialized.includes(leaked), `recordVisit filtró ${leaked}`);
+    }
+    assert.ok(!serialized.includes("Ana Prueba"));
+    assert.ok(!("name" in result));
     assert.equal(result.googleReviewUrl, "https://g.page/r/ejemplo/review");
     assert.deepEqual(result.benefits.map((b) => b.value), ["valor-primero", "valor-segundo"]);
   });

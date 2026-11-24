@@ -109,7 +109,7 @@ export async function recordVisit(
   code: string,
   contactId: string,
 ): Promise<
-  { ok: true; name: string; benefits: FullBenefit[]; googleReviewUrl: string | null } | CaptureFailure
+  { ok: true; benefits: FullBenefit[]; googleReviewUrl: string | null } | CaptureFailure
 > {
   if (!isUuid(contactId)) return { ok: false, reason: "not_found" };
   try {
@@ -120,8 +120,9 @@ export async function recordVisit(
     if (error) return failed("recordVisit rpc", error);
     if (!rows?.[0]) return { ok: false, reason: "not_found" };
 
+    // Solo se confirma que el contacto es de este negocio; nunca se devuelve su nombre ni sus datos.
     const [contactResult, businessResult, benefits] = await Promise.all([
-      db.from("contacts").select("name").eq("id", contactId).eq("business_id", plate.businessId).maybeSingle(),
+      db.from("contacts").select("id").eq("id", contactId).eq("business_id", plate.businessId).maybeSingle(),
       db.from("businesses").select("google_review_url").eq("id", plate.businessId).maybeSingle(),
       loadActiveBenefits(db, plate.businessId),
     ]);
@@ -131,7 +132,6 @@ export async function recordVisit(
 
     return {
       ok: true,
-      name: contactResult.data.name,
       benefits,
       googleReviewUrl: businessResult.data?.google_review_url ?? null,
     };

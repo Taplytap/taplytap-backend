@@ -24,7 +24,6 @@ export async function POST(request: NextRequest, { params }: { params: { code: s
     }
     return NextResponse.json({
       ok: true,
-      name: result.name,
       benefits: result.benefits,
       googleReviewUrl: result.googleReviewUrl,
     });

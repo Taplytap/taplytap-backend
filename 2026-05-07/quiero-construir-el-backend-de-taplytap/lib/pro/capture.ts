@@ -22,6 +22,28 @@ function lengthOf(value: string): number {
   return Array.from(value).length;
 }
 
+// Texto que Postgres rechaza o que no debe guardarse: controles C0 y DEL, y sustitutos UTF-16
+// sueltos. Con allowNewlines, tabulador, salto de línea y retorno de carro sí se permiten.
+export function hasInvalidText(value: string, allowNewlines: boolean): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      if (allowNewlines && (code === 0x09 || code === 0x0a || code === 0x0d)) continue;
+      return true;
+    }
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 1;
+        continue;
+      }
+      return true;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) return true;
+  }
+  return false;
+}
+
 function isAbsent(value: unknown): boolean {
   return value === undefined || value === null || (typeof value === "string" && value.trim() === "");
 }
@@ -43,7 +65,7 @@ export function validateCapture(
 
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
   const nameLength = lengthOf(name);
-  if (nameLength < 2 || nameLength > 80) errors.name = "Escribe tu nombre.";
+  if (nameLength < 2 || nameLength > 80 || hasInvalidText(name, false)) errors.name = "Escribe tu nombre.";
 
   const whatsapp = typeof raw.whatsapp === "string" ? normalizeWhatsapp(raw.whatsapp) : null;
   if (!whatsapp) errors.whatsapp = "Escribe tu WhatsApp a 10 dígitos.";
@@ -51,7 +73,7 @@ export function validateCapture(
   let email: string | null = null;
   if (!isAbsent(raw.email)) {
     const candidate = typeof raw.email === "string" ? raw.email.trim() : "";
-    if (candidate && lengthOf(candidate) <= 120 && EMAIL_PATTERN.test(candidate)) email = candidate;
+    if (candidate && lengthOf(candidate) <= 120 && !hasInvalidText(candidate, false) && EMAIL_PATTERN.test(candidate)) email = candidate;
     else errors.email = "Revisa tu correo.";
   }
 

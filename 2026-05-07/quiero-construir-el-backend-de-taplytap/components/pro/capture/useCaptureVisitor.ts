@@ -27,7 +27,8 @@ export function useCaptureVisitor(code: string) {
     void postCapture(code, "visit", { contactId: stored.contactId }, controller.signal).then(({ status, data }) => {
       if (controller.signal.aborted) return;
       if (status === 200 && data?.ok === true) {
-        const name = readText(data.name) ?? stored.name;
+        // El nombre es el que este teléfono guardó al registrarse; /visit nunca lo devuelve.
+        const name = stored.name;
         const benefits = parseRevealedBenefits(data.benefits);
         // lastSeen = ahora: si se muestra la invitación, el próximo toque en 2 horas va directo a beneficios.
         saveVisitor(code, stored.contactId, name);

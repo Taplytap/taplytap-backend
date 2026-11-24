@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { hasInvalidText } from "@/lib/pro/capture";
 import { saveFeedback } from "@/lib/pro/capture-server";
 import { isUuid } from "@/lib/pro/owner";
 import { logServerError } from "@/lib/server-log";
@@ -25,6 +26,8 @@ export async function POST(request: NextRequest, { params }: { params: { code: s
   }
   const trimmed = typeof rawMessage === "string" ? rawMessage.trim() : "";
   if (Array.from(trimmed).length > MAX_MESSAGE_LENGTH) return jsonError("Tu comentario es muy largo.", 400);
+
+  if (hasInvalidText(trimmed, true)) return jsonError("Tu comentario tiene caracteres no válidos.", 400);
 
   const rawContactId = bodyField(guard.body, "contactId");
   const contactId = typeof rawContactId === "string" && isUuid(rawContactId) ? rawContactId : null;

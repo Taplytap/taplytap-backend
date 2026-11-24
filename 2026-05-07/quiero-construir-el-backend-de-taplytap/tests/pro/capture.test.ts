@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { REVIEW_AFTER_MS, returningStep, validateBenefit, validateCapture } from "@/lib/pro/capture";
+import { hasInvalidText, REVIEW_AFTER_MS, returningStep, validateBenefit, validateCapture } from "@/lib/pro/capture";
 
 const TODAY = new Date("2026-11-24T15:00:00Z");
 const valid = { name: "  Ana López ", whatsapp: "+52 33 1234 5678", email: "", birthday: "", consent: true };
@@ -135,4 +135,31 @@ test("returningStep: 2 horas exactas revisa; menos muestra beneficios", () => {
   assert.equal(returningStep(null, now), "review");
   assert.equal(returningStep("basura", now), "review");
   assert.equal(returningStep("", now), "review");
+});
+
+test("hasInvalidText: controles C0, DEL y sustitutos sueltos", () => {
+  assert.equal(hasInvalidText("Ana López 😀", false), false);
+  assert.equal(hasInvalidText("a\u0000b", false), true);
+  assert.equal(hasInvalidText("a\u0000b", true), true);
+  assert.equal(hasInvalidText("a\u0007b", true), true);
+  assert.equal(hasInvalidText("a\u007fb", true), true);
+  assert.equal(hasInvalidText("a\ud800b", true), true);
+  assert.equal(hasInvalidText("a\udc00", false), true);
+  assert.equal(hasInvalidText("\ud800", false), true);
+  assert.equal(hasInvalidText("a\nb\tc\r\nd", true), false);
+  assert.equal(hasInvalidText("a\nb", false), true);
+  assert.equal(hasInvalidText("a\tb", false), true);
+});
+
+test("captura: caracteres no válidos en nombre y correo", () => {
+  for (const name of ["Ana\u0000", "Ana\nLópez", "Ana\ud800"]) {
+    const r = validateCapture({ ...valid, name }, TODAY);
+    assert.ok(!r.ok);
+    assert.equal(!r.ok && r.errors.name, "Escribe tu nombre.");
+  }
+  for (const email of ["a\u0000@b.com", "a@b.com\u0001x", "a\ud800@b.com"]) {
+    const r = validateCapture({ ...valid, email }, TODAY);
+    assert.ok(!r.ok);
+    assert.equal(!r.ok && r.errors.email, "Revisa tu correo.");
+  }
 });
