@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CaptureInput } from "@/lib/pro/capture";
 import { parseGiro, type GiroId } from "@/lib/pro/giros";
+import { isProCaptureEnabled } from "@/lib/pro/flags";
 import { isUuid } from "@/lib/pro/owner";
 import { logServerError } from "@/lib/server-log";
 import type { BenefitKind, Database } from "@/lib/types";
@@ -24,16 +25,28 @@ function failed(where: string, error: unknown): CaptureFailure {
   return { ok: false, reason: "error" };
 }
 
-// Placa activa, en captura y con negocio. Si no, null (la ruta se comporta como "review").
+// Placa activa, en captura y con un negocio que pertenece a su dueño ACTUAL. Si no, null
+// (la ruta se comporta como "review").
 async function loadCapturePlate(db: Db, code: string): Promise<CapturePlate | null> {
   const { data, error } = await db
     .from("qr_codes")
-    .select("business_id, mode, status")
+    .select("business_id, mode, status, owner_user_id")
     .eq("code", code)
     .maybeSingle();
   if (error) throw error;
-  if (!data || data.status !== "active" || data.mode !== "capture" || !data.business_id) return null;
-  return { businessId: data.business_id };
+  if (!data || data.status !== "active" || data.mode !== "capture" || !data.business_id || !data.owner_user_id) {
+    return null;
+  }
+
+  const { data: business, error: businessError } = await db
+    .from("businesses")
+    .select("id")
+    .eq("id", data.business_id)
+    .eq("owner_user_id", data.owner_user_id)
+    .maybeSingle();
+  if (businessError) throw businessError;
+  if (!business) return null;
+  return { businessId: business.id };
 }
 
 async function loadActiveBenefits(db: Db, businessId: string): Promise<FullBenefit[]> {
@@ -52,9 +65,12 @@ function withoutValue(benefit: FullBenefit): PublicBenefit {
   return { id: benefit.id, kind: benefit.kind, title: benefit.title };
 }
 
-// Vista previa para la página /user/[code]. Cualquier falla devuelve null para que la placa
-// siga con su comportamiento de siempre en vez de romper el escaneo.
+// Vista previa de captura de una placa. ÚNICA decisión de "esta placa se muestra como captura",
+// usada por /user/[code] (para redirigir a /c) y por /c/[code] (para pintar), así que no pueden
+// discrepar. Con el interruptor global apagado o ante cualquier falla devuelve null para que la
+// placa siga con su comportamiento de siempre en vez de romper el escaneo.
 export async function getCapturePreview(db: Db, code: string): Promise<CapturePreview | null> {
+  if (!isProCaptureEnabled()) return null;
   try {
     const plate = await loadCapturePlate(db, code);
     if (!plate) return null;

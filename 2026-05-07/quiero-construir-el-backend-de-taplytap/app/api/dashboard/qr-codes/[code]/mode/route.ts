@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isProCaptureEnabled } from "@/lib/pro/flags";
 import {
+  disabledResponse,
   forbiddenOriginResponse,
   readJsonBody,
   requireOwner,
@@ -17,6 +19,8 @@ type RouteContext = {
 };
 
 export async function PATCH(request: NextRequest, { params }: RouteContext) {
+  if (!isProCaptureEnabled()) return disabledResponse();
+
   const forbidden = forbiddenOriginResponse(request);
   if (forbidden) return forbidden;
 

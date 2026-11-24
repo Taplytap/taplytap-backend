@@ -1,7 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 import type { BenefitInput } from "@/lib/pro/capture";
-import { isHttpsUrl } from "@/lib/pro/business-input";
 import { logServerError } from "@/lib/server-log";
 import { getRequestOrigin } from "@/lib/security";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -13,7 +12,6 @@ import type { Benefit, Business, Database, ProGiro, QrMode } from "@/lib/types";
 type Db = SupabaseClient<Database>;
 
 export const MAX_BENEFITS = 6;
-const DEFAULT_BUSINESS_NAME = "Mi negocio";
 
 export type OwnerFailure = "not_found" | "error";
 export type BusinessPatch = { name?: string; giro?: ProGiro; googleReviewUrl?: string | null };
@@ -37,6 +35,11 @@ export function isUuid(value: string): boolean {
 
 export function unauthorizedResponse() {
   return NextResponse.json({ error: "No se encontró una sesión activa." }, { status: 401 });
+}
+
+// Interruptor global apagado (PRO_CAPTURE_ENABLED): las rutas del dueño no existen todavía.
+export function disabledResponse() {
+  return NextResponse.json({ error: "No disponible." }, { status: 404 });
 }
 
 export function saveErrorResponse() {
@@ -166,38 +169,6 @@ export async function listBenefits(db: Db, userId: string): Promise<Benefit[]> {
     throw new Error("No se pudieron leer los beneficios.");
   }
   return data ?? [];
-}
-
-// Crea el negocio del dueño si todavía no existe (por ejemplo, prepara beneficios antes de encender).
-export async function ensureBusiness(db: Db, userId: string): Promise<Business> {
-  const existing = await getOwnerBusiness(db, userId);
-  if (existing) return existing;
-
-  const { data: plate, error: plateError } = await db
-    .from("qr_codes")
-    .select("business_name, destination_url")
-    .eq("owner_user_id", userId)
-    .eq("status", "active")
-    .order("created_at", { ascending: true })
-    .limit(1)
-    .maybeSingle();
-  if (plateError) logServerError("pro/owner ensureBusiness plate", plateError);
-  const plateName = Array.from((plate?.business_name ?? "").trim()).slice(0, 80).join("");
-  const name = Array.from(plateName).length >= 2 ? plateName : DEFAULT_BUSINESS_NAME;
-
-  const destination = plate?.destination_url ?? null;
-  const reviewUrl = destination && isHttpsUrl(destination) ? destination : null;
-
-  const { error } = await db
-    .from("businesses")
-    .upsert({ owner_user_id: userId, name, google_review_url: reviewUrl }, { onConflict: "owner_user_id", ignoreDuplicates: true });
-  if (error) {
-    logServerError("pro/owner ensureBusiness", error);
-    throw new Error("No se pudo crear el negocio.");
-  }
-  const created = await getOwnerBusiness(db, userId);
-  if (!created) throw new Error("No se pudo crear el negocio.");
-  return created;
 }
 
 export async function createBenefit(

@@ -129,6 +129,7 @@ declare
   v_plate public.qr_codes%rowtype;
   v_business_id uuid;
   v_name text;
+  v_review_url text;
 begin
   if p_mode is null or p_mode not in ('review', 'capture') then
     return;
@@ -156,8 +157,13 @@ begin
     v_name := 'Mi negocio';
   end if;
 
+  v_review_url := v_plate.destination_url;
+  if v_review_url is null or v_review_url !~ '^https://' then
+    v_review_url := null;
+  end if;
+
   insert into public.businesses as b (owner_user_id, name, google_review_url)
-  values (p_user_id, v_name, v_plate.destination_url)
+  values (p_user_id, v_name, v_review_url)
   on conflict (owner_user_id) do nothing;
 
   select b.id into v_business_id
@@ -189,8 +195,10 @@ as $$
 declare
   v_plate public.qr_codes%rowtype;
 begin
+  -- El negocio de la placa debe pertenecer a su dueño ACTUAL.
   select q.* into v_plate
   from public.qr_codes q
+  join public.businesses bz on bz.id = q.business_id and bz.owner_user_id = q.owner_user_id
   where q.code = p_code
     and q.status = 'active'
     and q.mode = 'capture'
@@ -234,6 +242,7 @@ declare
 begin
   select q.business_id into v_business_id
   from public.qr_codes q
+  join public.businesses bz on bz.id = q.business_id and bz.owner_user_id = q.owner_user_id
   where q.code = p_code
     and q.status = 'active'
     and q.mode = 'capture';
@@ -338,6 +347,28 @@ begin
   returning bn.id, bn.kind, bn.title, bn.value, bn.is_active, bn.sort_order, false;
 end;
 $$;
+
+-- Si una placa cambia de dueño (o se queda sin dueño), deja de capturar para el negocio anterior:
+-- vuelve a reseña y se desvincula. Soporte y admin cambian owner_user_id sin tocar mode/business_id.
+create or replace function public.pro_reset_plate_on_owner_change()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if new.owner_user_id is distinct from old.owner_user_id then
+    new.mode := 'review';
+    new.business_id := null;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists pro_reset_plate_on_owner_change on public.qr_codes;
+create trigger pro_reset_plate_on_owner_change
+before update on public.qr_codes
+for each row
+execute function public.pro_reset_plate_on_owner_change();
 
 revoke all on function public.pro_set_plate_mode(uuid, text, text) from public, anon, authenticated;
 revoke all on function public.pro_register_contact(text, text, text, text, date) from public, anon, authenticated;

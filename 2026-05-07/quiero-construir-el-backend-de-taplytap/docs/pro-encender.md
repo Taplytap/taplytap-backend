@@ -9,6 +9,10 @@ Todo lo de esta guía corre en una base de datos de prueba que vive en tu comput
 > **Aviso: nada de esto toca producción.**
 > Las migraciones `supabase/migrations/20261122_pro_early_access.sql` y `supabase/migrations/20261124_pro_capture.sql` **todavía NO están aplicadas en la base real**. Aplicarlas requiere la aprobación de Isaac. Mientras tanto, las placas reales siguen funcionando igual que antes.
 
+## Interruptor global
+
+Todo esto vive detrás de la variable `PRO_CAPTURE_ENABLED`. Está apagada por defecto: con ella apagada el panel de Pro, sus rutas y el camino público de captura no existen (404) y las placas se comportan como siempre. Ponla en `true` solo después de aplicar la migración `20261124_pro_capture.sql`. `npm run dev:local` ya la enciende.
+
 ## Requisitos
 
 - Docker Desktop abierto y corriendo.

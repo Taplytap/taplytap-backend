@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { birthdaysToday, contactStats, exportContacts, getContact, listContacts } from "@/lib/pro/contacts-server";
-import { ensureBusiness } from "@/lib/pro/owner";
 import { createUser, randomWhatsapp, serviceClient } from "./helpers";
 
 const db = serviceClient();
@@ -25,14 +24,20 @@ async function addContact(businessId: string, name: string, over: Record<string,
   return data.id as string;
 }
 
+async function createBusiness(ownerId: string, name: string): Promise<{ id: string }> {
+  const { data, error } = await db.from("businesses").insert({ owner_user_id: ownerId, name }).select("id").single();
+  if (error || !data) throw new Error(`createBusiness falló: ${error?.message}`);
+  return data as { id: string };
+}
+
 before(async () => {
   ownerA = await createUser(db);
   ownerB = await createUser(db);
   ownerC = await createUser(db);
   userIds.push(ownerA, ownerB, ownerC);
-  const a = await ensureBusiness(db, ownerA);
-  await ensureBusiness(db, ownerB);
-  const c = await ensureBusiness(db, ownerC);
+  const a = await createBusiness(ownerA, "Negocio A");
+  await createBusiness(ownerB, "Negocio B");
+  const c = await createBusiness(ownerC, "Negocio C");
 
   ids.ana = await addContact(a.id, "Ana Pérez", { visit_count: 1, last_visit_at: daysAgo(1), birthday: "1990-06-15" });
   ids.beto = await addContact(a.id, "Beto Ruiz", { visit_count: 4, last_visit_at: daysAgo(2), birthday: "1985-06-30" });

@@ -11,7 +11,7 @@ export type CapturePayload = {
   email: string;
   birthday: string;
   consent: boolean;
-  website: string;
+  tt_hp_extra: string;
 };
 
 export type FieldName = keyof CaptureErrors;

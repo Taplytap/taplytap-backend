@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validateBusinessPatch } from "@/lib/pro/business-input";
+import { isProCaptureEnabled } from "@/lib/pro/flags";
 import {
+  disabledResponse,
   forbiddenOriginResponse,
   getOwnerBusiness,
   readJsonBody,
@@ -23,6 +25,8 @@ function serialize(business: Business) {
 }
 
 export async function GET() {
+  if (!isProCaptureEnabled()) return disabledResponse();
+
   const owner = await requireOwner();
   if (!owner) return unauthorizedResponse();
 
@@ -36,6 +40,8 @@ export async function GET() {
 }
 
 export async function PATCH(request: NextRequest) {
+  if (!isProCaptureEnabled()) return disabledResponse();
+
   const forbidden = forbiddenOriginResponse(request);
   if (forbidden) return forbidden;
 

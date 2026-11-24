@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
+// Las pruebas de base ejercitan el camino con el interruptor global encendido.
+process.env.PRO_CAPTURE_ENABLED = "true";
+
 // Solo base LOCAL: las llaves salen de .env.test.local (npm run db:start).
 function required(name: string): string {
   const value = process.env[name];
@@ -10,14 +13,23 @@ function required(name: string): string {
   return value;
 }
 
+// Nunca contra una base remota: la URL debe ser local (misma regla que scripts/seed-local.ts).
+function localUrl(): string {
+  const url = required("SUPABASE_TEST_URL");
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):/.test(url)) {
+    throw new Error("SUPABASE_TEST_URL no es local (http://127.0.0.1:… o http://localhost:…); me detengo.");
+  }
+  return url;
+}
+
 export function serviceClient(): SupabaseClient {
-  return createClient(required("SUPABASE_TEST_URL"), required("SUPABASE_TEST_SERVICE_ROLE_KEY"), {
+  return createClient(localUrl(), required("SUPABASE_TEST_SERVICE_ROLE_KEY"), {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }
 
 export function anonClient(): SupabaseClient {
-  return createClient(required("SUPABASE_TEST_URL"), required("SUPABASE_TEST_ANON_KEY"), {
+  return createClient(localUrl(), required("SUPABASE_TEST_ANON_KEY"), {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }

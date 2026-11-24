@@ -14,7 +14,6 @@ export type CapturePageProps = {
   businessName: string;
   giro: GiroId;
   benefits: { id: string; kind: BenefitKind; title: string }[];
-  googleReviewUrl: string | null;
 };
 
 export function CapturePage({ code, businessName, benefits }: CapturePageProps) {

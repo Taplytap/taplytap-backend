@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { toCsv } from "@/lib/pro/contacts";
 import { exportContacts } from "@/lib/pro/contacts-server";
-import { requireOwner, saveErrorResponse, unauthorizedResponse } from "@/lib/pro/owner";
+import { isProCaptureEnabled } from "@/lib/pro/flags";
+import { disabledResponse, requireOwner, saveErrorResponse, unauthorizedResponse } from "@/lib/pro/owner";
 import { logServerError } from "@/lib/server-log";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
+  if (!isProCaptureEnabled()) return disabledResponse();
+
   const owner = await requireOwner();
   if (!owner) return unauthorizedResponse();
 

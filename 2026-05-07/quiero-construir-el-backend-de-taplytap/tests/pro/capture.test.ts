@@ -73,12 +73,15 @@ test("consentimiento: solo true booleano", () => {
 });
 
 test("campo trampa marca honeypot sin romper la validación", () => {
-  const r = validateCapture({ ...valid, website: "http://spam.example" }, TODAY);
+  const r = validateCapture({ ...valid, tt_hp_extra: "http://spam.example" }, TODAY);
   assert.ok(r.ok);
   assert.equal(r.ok && r.honeypot, true);
-  assert.equal(validateCapture({ ...valid, website: "" }, TODAY).ok && true, true);
-  const empty = validateCapture({ ...valid, website: "  " }, TODAY);
+  assert.equal(validateCapture({ ...valid, tt_hp_extra: "" }, TODAY).ok && true, true);
+  const empty = validateCapture({ ...valid, tt_hp_extra: "  " }, TODAY);
   assert.equal(empty.ok && empty.honeypot, false);
+  // El nombre anterior ya no cuenta: Safari puede autocompletar "website" en clientes reales.
+  const legacy = validateCapture({ ...valid, website: "http://autofill.example" }, TODAY);
+  assert.equal(legacy.ok && legacy.honeypot, false);
 });
 
 test("errores solo de los campos con error; entrada no objeto", () => {

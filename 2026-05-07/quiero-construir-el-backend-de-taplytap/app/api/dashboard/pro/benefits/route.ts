@@ -1,19 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validateBenefit } from "@/lib/pro/capture";
+import { isProCaptureEnabled } from "@/lib/pro/flags";
 import {
   createBenefit,
+  disabledResponse,
   forbiddenOriginResponse,
   listBenefits,
   readJsonBody,
   requireOwner,
-  serializeBenefit,
   saveErrorResponse,
+  serializeBenefit,
   unauthorizedResponse,
 } from "@/lib/pro/owner";
 import { logServerError } from "@/lib/server-log";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 export async function GET() {
+  if (!isProCaptureEnabled()) return disabledResponse();
+
   const owner = await requireOwner();
   if (!owner) return unauthorizedResponse();
 
@@ -27,6 +31,8 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  if (!isProCaptureEnabled()) return disabledResponse();
+
   const forbidden = forbiddenOriginResponse(request);
   if (forbidden) return forbidden;
 

@@ -25,7 +25,7 @@ export function CaptureForm({ code, businessName, onRegistered }: CaptureFormPro
   const [email, setEmail] = useState("");
   const [birthday, setBirthday] = useState("");
   const [consent, setConsent] = useState(false);
-  const [website, setWebsite] = useState("");
+  const [honeypot, setHoneypot] = useState("");
   const refs = {
     name: useRef<HTMLInputElement>(null),
     whatsapp: useRef<HTMLInputElement>(null),
@@ -55,7 +55,7 @@ export function CaptureForm({ code, businessName, onRegistered }: CaptureFormPro
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void submit({ name, whatsapp, email, birthday, consent, website });
+    void submit({ name, whatsapp, email, birthday, consent, tt_hp_extra: honeypot });
   }
 
   return (
@@ -72,7 +72,7 @@ export function CaptureForm({ code, businessName, onRegistered }: CaptureFormPro
         error={fieldErrors.consent}
       />
       <div aria-hidden="true" className="absolute left-[-10000px] top-auto h-px w-px overflow-hidden">
-        <input type="text" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" value={website} onChange={(event) => setWebsite(event.target.value)} />
+        <input type="text" name="tt_hp_extra" tabIndex={-1} autoComplete="off" aria-hidden="true" value={honeypot} onChange={(event) => setHoneypot(event.target.value)} />
       </div>
       <div className="grid gap-3 pt-1">
         {generalError ? (

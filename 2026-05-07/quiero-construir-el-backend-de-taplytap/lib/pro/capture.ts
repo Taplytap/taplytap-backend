@@ -89,7 +89,7 @@ export function validateCapture(
 
   if (Object.keys(errors).length > 0 || !whatsapp) return { ok: false, errors };
 
-  const honeypot = typeof raw.website === "string" && raw.website.trim() !== "";
+  const honeypot = typeof raw.tt_hp_extra === "string" && raw.tt_hp_extra.trim() !== "";
   return { ok: true, data: { name, whatsapp, email, birthday }, honeypot };
 }
 

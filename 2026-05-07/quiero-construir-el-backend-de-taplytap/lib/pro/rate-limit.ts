@@ -32,3 +32,17 @@ export function checkRateLimit(key: string, limit: number, windowMs: number, now
 export function resetRateLimits(): void {
   hits.clear();
 }
+
+// Límites por hora de las rutas públicas de captura. Una IP compartida (red del local, datos
+// móviles) atiende a muchos clientes, así que visit (cada escaneo) es el más holgado.
+const CAPTURE_LIMITS: Record<string, number> = { register: 30, visit: 120, feedback: 30 };
+const DEFAULT_CAPTURE_LIMIT = 30;
+
+export function rateLimitFor(route: string): number {
+  return CAPTURE_LIMITS[route] ?? DEFAULT_CAPTURE_LIMIT;
+}
+
+// Por ruta, placa e IP: un negocio con mucho tráfico no bloquea a los demás.
+export function captureRateKey(route: string, code: string, ipHash: string): string {
+  return `${route}:${code}:${ipHash}`;
+}

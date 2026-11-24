@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { BirthdaysToday } from "@/components/pro/owner/BirthdaysToday";
 import { ContactsList } from "@/components/pro/owner/ContactsList";
 import { ContactsStats } from "@/components/pro/owner/ContactsStats";
@@ -8,6 +8,7 @@ import { Bezel, PRIMARY_BUTTON } from "@/components/pro/owner/Bezel";
 import { OwnerHeader } from "@/components/pro/owner/OwnerHeader";
 import { parseSegment } from "@/lib/pro/contacts";
 import { birthdaysToday, contactStats, listContacts } from "@/lib/pro/contacts-server";
+import { isProCaptureEnabled } from "@/lib/pro/flags";
 import { GIROS } from "@/lib/pro/giros";
 import { getOwnerBusiness, requireOwner } from "@/lib/pro/owner";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -19,6 +20,8 @@ type Params = Record<string, string | string[] | undefined>;
 const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 export default async function ClientesPage({ searchParams }: { searchParams: Params }) {
+  if (!isProCaptureEnabled()) notFound();
+
   const owner = await requireOwner();
   if (!owner) {
     redirect("/login?error=session&message=No%20se%20encontr%C3%B3%20una%20sesi%C3%B3n%20activa.");

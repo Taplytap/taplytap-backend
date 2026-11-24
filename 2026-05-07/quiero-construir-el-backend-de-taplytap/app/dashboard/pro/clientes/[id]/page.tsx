@@ -3,6 +3,7 @@ import { Bezel, SectionHeading } from "@/components/pro/owner/Bezel";
 import { OwnerHeader } from "@/components/pro/owner/OwnerHeader";
 import { formatWhatsapp, readableDate, whatsappUrl } from "@/lib/pro/contacts";
 import { getContact } from "@/lib/pro/contacts-server";
+import { isProCaptureEnabled } from "@/lib/pro/flags";
 import { requireOwner } from "@/lib/pro/owner";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
@@ -19,6 +20,8 @@ function Stars({ rating }: { rating: number | null }) {
 }
 
 export default async function ContactDetailPage({ params }: { params: { id: string } }) {
+  if (!isProCaptureEnabled()) notFound();
+
   const owner = await requireOwner();
   if (!owner) {
     redirect("/login?error=session&message=No%20se%20encontr%C3%B3%20una%20sesi%C3%B3n%20activa.");

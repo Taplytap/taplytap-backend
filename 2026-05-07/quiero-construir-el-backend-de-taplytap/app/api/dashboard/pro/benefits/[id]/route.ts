@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validateBenefit } from "@/lib/pro/capture";
+import { isProCaptureEnabled } from "@/lib/pro/flags";
 import {
   deleteBenefit,
+  disabledResponse,
   forbiddenOriginResponse,
   isUuid,
   readJsonBody,
   requireOwner,
-  serializeBenefit,
   saveErrorResponse,
+  serializeBenefit,
   unauthorizedResponse,
   updateBenefit,
 } from "@/lib/pro/owner";
@@ -22,6 +24,8 @@ type RouteContext = {
 const NOT_FOUND = { error: "No encontramos ese beneficio." };
 
 export async function PATCH(request: NextRequest, { params }: RouteContext) {
+  if (!isProCaptureEnabled()) return disabledResponse();
+
   const forbidden = forbiddenOriginResponse(request);
   if (forbidden) return forbidden;
 
@@ -41,6 +45,8 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
 }
 
 export async function DELETE(request: NextRequest, { params }: RouteContext) {
+  if (!isProCaptureEnabled()) return disabledResponse();
+
   const forbidden = forbiddenOriginResponse(request);
   if (forbidden) return forbidden;
 

@@ -152,4 +152,37 @@ describe("placa en captura", () => {
     assert.equal(res.status, 200);
     assert.ok((await res.text()).includes("Placa no disponible"));
   });
+
+  it("/c/<code> de una placa bloqueada: 200, 'Placa no disponible' y sin redirección", async () => {
+    const owner = await newOwner();
+    const code = await plate(owner, { status: "blocked" });
+    const res = await get(`/c/${code}`);
+    assert.equal(res.status, 200);
+    assert.equal(location(res), null);
+    assert.ok((await res.text()).includes("Placa no disponible"));
+  });
+
+  it("/c/<code> de una placa inactiva: 200 y 'Placa no disponible'", async () => {
+    const owner = await newOwner();
+    const code = await plate(owner, { status: "inactive" });
+    const res = await get(`/c/${code}`);
+    assert.equal(res.status, 200);
+    assert.equal(location(res), null);
+    assert.ok((await res.text()).includes("Placa no disponible"));
+  });
+
+  it("/c/<code> de una placa activa en reseña: redirige a /user/<code>, nunca al destino", async () => {
+    const owner = await newOwner();
+    const code = await plate(owner, { destination_url: `https://g.page/r/${randomId("r")}/review` });
+    const res = await get(`/c/${code}`);
+    assert.ok(isRedirect(res), `esperaba 307/308 y llegó ${res.status}`);
+    assert.equal(location(res), `/user/${code}`);
+  });
+
+  it("/c/<code> publica noindex", async () => {
+    const owner = await newOwner();
+    const code = await captureSetup(owner, { businessName: "Cafe Noindex", value: randomId("V"), active: true });
+    const html = await (await get(`/c/${code}`)).text();
+    assert.match(html, /<meta name="robots" content="noindex, nofollow"/);
+  });
 });

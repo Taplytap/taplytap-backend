@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { ClientsEntryCard } from "@/components/pro/owner/ClientsEntryCard";
 import { OwnerPanel } from "@/components/pro/owner/OwnerPanel";
 import type { OwnerBenefit, OwnerBusiness, OwnerPlate } from "@/components/pro/owner/types";
 import { contactTotal } from "@/lib/pro/contacts-server";
+import { isProCaptureEnabled } from "@/lib/pro/flags";
 import { getOwnerBusiness, listBenefits, requireOwner } from "@/lib/pro/owner";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
@@ -25,6 +26,8 @@ async function loadPlates(db: ReturnType<typeof createSupabaseAdminClient>, user
 }
 
 export default async function OwnerProPage() {
+  if (!isProCaptureEnabled()) notFound();
+
   const owner = await requireOwner();
   if (!owner) {
     redirect("/login?error=session&message=No%20se%20encontr%C3%B3%20una%20sesi%C3%B3n%20activa.");

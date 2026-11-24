@@ -9,6 +9,7 @@ import { ProfilePlateSection, type ProfilePlateItem } from "@/components/Profile
 import { SupportWhatsAppBubble } from "@/components/SupportWhatsAppBubble";
 import { Card } from "@/components/ui/card";
 import { logServerError } from "@/lib/server-log";
+import { isProCaptureEnabled } from "@/lib/pro/flags";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { ProfileLink } from "@/lib/types";
@@ -308,7 +309,7 @@ async function renderDashboardPage({ searchParams }: PageProps) {
           <BoostLockedCard />
         )}
 
-        <ProEntryCard />
+        {isProCaptureEnabled() ? <ProEntryCard /> : null}
 
         {carouselPlates.length > 0 ? (
           <>
