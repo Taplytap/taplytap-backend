@@ -9,6 +9,9 @@ export type ProfileLinkType =
   | "doctoralia"
   | "tiktok"
   | "website";
+export type QrMode = "review" | "capture";
+export type ProGiro = "restaurante" | "barberia" | "salon-spa" | "gimnasio" | "clinica" | "otro";
+export type BenefitKind = "wifi" | "menu" | "cupon" | "otro";
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
 export type QrCode = {
@@ -29,6 +32,8 @@ export type QrCode = {
   updated_at: string;
   activated_at: string | null;
   claimed_at: string | null;
+  business_id: string | null;
+  mode: QrMode;
 };
 
 export type ScanEvent = {
@@ -193,6 +198,52 @@ export type SupportPlateAuditLog = {
   action: "update";
   previous_data: Json;
   new_data: Json;
+  created_at: string;
+};
+
+export type Business = {
+  id: string;
+  owner_user_id: string;
+  name: string;
+  giro: ProGiro;
+  google_review_url: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type Benefit = {
+  id: string;
+  business_id: string;
+  kind: BenefitKind;
+  title: string;
+  value: string;
+  is_active: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type Contact = {
+  id: string;
+  business_id: string;
+  name: string;
+  whatsapp: string;
+  email: string | null;
+  birthday: string | null;
+  opt_in: boolean;
+  opt_in_at: string | null;
+  visit_count: number;
+  last_visit_at: string;
+  first_qr_code_id: string | null;
+  created_at: string;
+};
+
+export type VisitFeedback = {
+  id: string;
+  business_id: string;
+  contact_id: string | null;
+  rating: number | null;
+  message: string | null;
   created_at: string;
 };
 
@@ -363,9 +414,91 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      businesses: {
+        Row: Business;
+        Insert: Partial<Omit<Business, "id" | "created_at" | "updated_at">> & {
+          owner_user_id: string;
+          name: string;
+        };
+        Update: Partial<Omit<Business, "id" | "created_at" | "updated_at">>;
+        Relationships: [];
+      };
+      benefits: {
+        Row: Benefit;
+        Insert: Partial<Omit<Benefit, "id" | "created_at" | "updated_at">> & {
+          business_id: string;
+          kind: BenefitKind;
+          title: string;
+          value: string;
+        };
+        Update: Partial<Omit<Benefit, "id" | "created_at" | "updated_at">>;
+        Relationships: [
+          {
+            foreignKeyName: "benefits_business_id_fkey";
+            columns: ["business_id"];
+            isOneToOne: false;
+            referencedRelation: "businesses";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
+      contacts: {
+        Row: Contact;
+        Insert: Partial<Omit<Contact, "id" | "created_at">> & {
+          business_id: string;
+          name: string;
+          whatsapp: string;
+          opt_in: boolean;
+        };
+        Update: Partial<Omit<Contact, "id" | "created_at">>;
+        Relationships: [
+          {
+            foreignKeyName: "contacts_business_id_fkey";
+            columns: ["business_id"];
+            isOneToOne: false;
+            referencedRelation: "businesses";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
+      visit_feedback: {
+        Row: VisitFeedback;
+        Insert: Partial<Omit<VisitFeedback, "id" | "created_at">> & {
+          business_id: string;
+        };
+        Update: Partial<Omit<VisitFeedback, "id" | "created_at">>;
+        Relationships: [
+          {
+            foreignKeyName: "visit_feedback_business_id_fkey";
+            columns: ["business_id"];
+            isOneToOne: false;
+            referencedRelation: "businesses";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
     };
     Views: Record<string, never>;
-    Functions: Record<string, never>;
+    Functions: {
+      pro_set_plate_mode: {
+        Args: { p_user_id: string; p_code: string; p_mode: QrMode };
+        Returns: { code: string; mode: QrMode; business_id: string | null }[];
+      };
+      pro_register_contact: {
+        Args: {
+          p_code: string;
+          p_name: string;
+          p_whatsapp: string;
+          p_email: string | null;
+          p_birthday: string | null;
+        };
+        Returns: { contact_id: string; business_id: string; is_new: boolean }[];
+      };
+      pro_record_visit: {
+        Args: { p_code: string; p_contact_id: string };
+        Returns: { visit_count: number; counted: boolean }[];
+      };
+    };
     Enums: {
       qr_status: QrStatus;
     };

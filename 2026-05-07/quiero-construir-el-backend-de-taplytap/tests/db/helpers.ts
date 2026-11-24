@@ -1,0 +1,59 @@
+import { randomBytes } from "node:crypto";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+
+// Solo base LOCAL: las llaves salen de .env.test.local (npm run db:start).
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`Falta ${name}. Corre \`npm run db:start\` y usa \`npm run test:db\`.`);
+  }
+  return value;
+}
+
+export function serviceClient(): SupabaseClient {
+  return createClient(required("SUPABASE_TEST_URL"), required("SUPABASE_TEST_SERVICE_ROLE_KEY"), {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+export function anonClient(): SupabaseClient {
+  return createClient(required("SUPABASE_TEST_URL"), required("SUPABASE_TEST_ANON_KEY"), {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+export function randomId(prefix: string): string {
+  return `${prefix}${randomBytes(5).toString("hex")}`;
+}
+
+export function randomWhatsapp(): string {
+  return String(Math.floor(1_000_000_000 + Math.random() * 8_999_999_999));
+}
+
+export async function createUser(db: SupabaseClient): Promise<string> {
+  const { data, error } = await db.auth.admin.createUser({
+    email: `${randomId("t")}@example.test`,
+    password: randomBytes(12).toString("hex"),
+    email_confirm: true,
+  });
+  if (error || !data.user) throw new Error(`createUser falló: ${error?.message}`);
+  return data.user.id;
+}
+
+export async function createPlate(
+  db: SupabaseClient,
+  ownerUserId: string,
+  overrides: Record<string, unknown> = {},
+): Promise<string> {
+  const code = randomId("plt");
+  const { error } = await db.from("qr_codes").insert({
+    code,
+    status: "active",
+    destination_url: "https://g.page/r/ejemplo/review",
+    business_name: "Cafe de Prueba",
+    owner_user_id: ownerUserId,
+    ...overrides,
+  });
+  if (error) throw new Error(`createPlate falló: ${error.message}`);
+  return code;
+}

@@ -9,7 +9,10 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "generate:qr": "tsx scripts/generate-qr-codes.ts",
-    "test": "tsx --test 'tests/**/*.test.ts'"
+    "test": "tsx --test 'tests/pro/**/*.test.ts'",
+    "db:start": "bash scripts/db-local.sh start",
+    "db:reset": "bash scripts/db-local.sh reset",
+    "test:db": "tsx --env-file=.env.test.local --test 'tests/db/**/*.db.test.ts'"
   },
   "dependencies": {
     "@supabase/ssr": "^0.5.2",
