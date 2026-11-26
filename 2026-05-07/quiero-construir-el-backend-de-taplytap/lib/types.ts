@@ -289,6 +289,7 @@ export type OutboxMessage = {
   attempts: number;
   dedupe_key: string;
   scheduled_for: string;
+  expires_at: string | null;
   claimed_at: string | null;
   sent_at: string | null;
   provider_message_id: string | null;
@@ -674,6 +675,7 @@ export type Database = {
           p_template_params: Json;
           p_dedupe_key: string;
           p_scheduled_for: string;
+          p_expires_at?: string | null;
         };
         Returns: boolean;
       };
@@ -696,6 +698,10 @@ export type Database = {
       pro_begin_send: {
         Args: { p_id: string; p_now: string };
         Returns: { whatsapp: string }[];
+      };
+      pro_skip_claimed: {
+        Args: { p_id: string; p_reason: string };
+        Returns: boolean;
       };
       pro_release_claim: {
         Args: { p_id: string };

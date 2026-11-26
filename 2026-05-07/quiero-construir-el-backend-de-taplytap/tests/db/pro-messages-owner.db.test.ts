@@ -3,7 +3,7 @@ import { after, describe, it } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   cancelCampaign,
-  createCampaign,
+  createCampaign as createCampaignWithMode,
   getMessagingOverview,
   updateSettings,
 } from "@/lib/pro/messages-owner";
@@ -11,6 +11,14 @@ import type { Database } from "@/lib/types";
 import { createUser, randomWhatsapp, serviceClient } from "./helpers";
 
 const db = serviceClient();
+
+// Las pruebas ejercitan el camino con los mensajes encendidos (modo log), salvo la que prueba el apagado.
+const createCampaign = (
+  client: SupabaseClient<Database>,
+  userId: string,
+  input: Parameters<typeof createCampaignWithMode>[2],
+  now: Date,
+) => createCampaignWithMode(client, userId, input, now, "log");
 const typed = db as unknown as SupabaseClient<Database>;
 const userIds: string[] = [];
 
@@ -255,5 +263,28 @@ describe("cancelar", () => {
     assert.deepEqual(await cancelCampaign(typed, o.userId, created.campaign.id), { ok: false, reason: "not_found" });
     assert.equal(await campaignStatus(created.campaign.id), "sent");
     assert.deepEqual(await cancelCampaign(typed, o.userId, "no-es-un-id"), { ok: false, reason: "not_found" });
+  });
+});
+
+describe("mensajes apagados y envíos restantes", () => {
+  it("con el modo apagado createCampaign se rechaza y no crea nada", async () => {
+    const o = await withContacts("pro");
+    const result = await createCampaignWithMode(typed, o.userId, sendNow(), NOW, "off");
+    assert.deepEqual(result, { ok: false, reason: "invalid", error: "Los mensajes aún no están activos en tu cuenta." });
+    const { data } = await db.from("campaigns").select("id").eq("business_id", o.businessId);
+    assert.deepEqual(data, []);
+  });
+
+  it("remainingSends: tope completo, a la mitad y en cero (nunca negativo)", async () => {
+    const o = await withContacts("intermedio"); // tope 400
+    assert.equal((await getMessagingOverview(typed, o.userId, NOW))?.remainingSends, 400);
+    await db.from("message_usage").insert({ business_id: o.businessId, month: "2033-03-01", sent: 150 });
+    assert.equal((await getMessagingOverview(typed, o.userId, NOW))?.remainingSends, 250);
+    await db.from("message_usage").update({ sent: 400 }).eq("business_id", o.businessId);
+    assert.equal((await getMessagingOverview(typed, o.userId, NOW))?.remainingSends, 0);
+    await db.from("message_usage").update({ sent: 450 }).eq("business_id", o.businessId);
+    assert.equal((await getMessagingOverview(typed, o.userId, NOW))?.remainingSends, 0);
+    const noPlan = await newOwner(null);
+    assert.equal((await getMessagingOverview(typed, noPlan.userId, NOW))?.remainingSends, 0);
   });
 });

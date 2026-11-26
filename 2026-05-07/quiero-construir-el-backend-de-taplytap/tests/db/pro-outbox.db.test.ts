@@ -132,7 +132,7 @@ describe("drainOutbox", () => {
   it("un fallo reintentable vuelve a la cola y no cuenta uso", async () => {
     const business = await newBusiness();
     const item = await queueOne(business);
-    const sender = recorder(() => ({ ok: false, retryable: true, error: "WhatsApp 503" }));
+    const sender = recorder(() => ({ ok: false, kind: "retryable", retryable: true, error: "WhatsApp 503" }));
 
     const summary = await drainOutbox(typed, sender, opts());
 
@@ -146,7 +146,7 @@ describe("drainOutbox", () => {
   it("un fallo definitivo queda en failed sin uso", async () => {
     const business = await newBusiness();
     const item = await queueOne(business);
-    const sender = recorder(() => ({ ok: false, retryable: false, error: "WhatsApp 400 (code 131026)" }));
+    const sender = recorder(() => ({ ok: false, kind: "permanent", retryable: false, error: "WhatsApp 400 (code 131026)" }));
 
     const summary = await drainOutbox(typed, sender, opts());
 
@@ -175,6 +175,78 @@ describe("drainOutbox", () => {
     assert.equal(thrown.last_error, "Error inesperado del proveedor.");
     assert.equal((await outboxByKey(items[0].key)).status, "sent");
     assert.equal((await outboxByKey(items[2].key)).status, "sent");
+  });
+
+  it("un error fatal en el segundo de cinco detiene la corrida: el primero sale y los demás vuelven a la cola intactos", async () => {
+    const business = await newBusiness();
+    const items: Queued[] = [];
+    for (let i = 0; i < 5; i += 1) items.push(await queueOne(business));
+    const sender = recorder((_input, index) =>
+      index === 1
+        ? { ok: false, kind: "fatal", retryable: false, error: "WhatsApp 401 (code 190)" }
+        : { ok: true, providerMessageId: randomId("wamid.") },
+    );
+
+    const summary = await drainOutbox(typed, sender, opts());
+
+    assert.equal(summary.halted, true);
+    assert.equal(summary.sent, 1);
+    assert.equal(summary.released, 4);
+    assert.equal(summary.failed, 0);
+    assert.equal(sender.calls.length, 2);
+    assert.equal((await outboxByKey(items[0].key)).status, "sent");
+    for (const item of items.slice(1)) {
+      const row = await outboxByKey(item.key);
+      assert.equal(row.status, "queued", item.key);
+      assert.equal(row.attempts, 0, item.key);
+    }
+    assert.equal(await usageSum(business), 1);
+  });
+
+  it("opted_out del proveedor: da de baja al contacto en el negocio y omite el renglón", async () => {
+    const business = await newBusiness();
+    const item = await queueOne(business);
+    const other = await queueOne(business);
+    const sender = recorder((input) =>
+      input.to === item.whatsapp
+        ? { ok: false, kind: "opted_out", retryable: false, error: "WhatsApp 400 (code 131050)" }
+        : { ok: true, providerMessageId: randomId("wamid.") },
+    );
+
+    const summary = await drainOutbox(typed, sender, opts());
+
+    assert.equal(summary.halted, undefined);
+    assert.equal(summary.skipped, 1);
+    assert.equal(summary.sent, 1);
+    const row = await outboxByKey(item.key);
+    assert.equal(row.status, "skipped");
+    const { data } = await db.from("contacts").select("opted_out_at").eq("id", item.contactId).single();
+    assert.ok(data?.opted_out_at);
+    const { data: untouched } = await db.from("contacts").select("opted_out_at").eq("id", other.contactId).single();
+    assert.equal(untouched?.opted_out_at, null);
+  });
+
+  it("sin presupuesto para el tiempo de un envío (tiempo del remitente + 2 s) libera el resto", async () => {
+    const business = await newBusiness();
+    const items = [await queueOne(business), await queueOne(business)];
+    let clockMs = 0;
+    const sender = recorder(() => {
+      clockMs = 29_000; // quedan 11 s de 40: menos que 10 s + 2 s
+      return { ok: true, providerMessageId: randomId("wamid.") };
+    });
+    const summary = await drainOutbox(typed, sender, { ...opts(), budgetMs: 40_000, clock: () => clockMs });
+    assert.equal(summary.sent, 1);
+    assert.equal(summary.released, 1);
+    assert.equal((await outboxByKey(items[1].key)).status, "queued");
+
+    // Con un tiempo de envío corto, el mismo presupuesto alcanza.
+    clockMs = 0;
+    const fast = recorder(() => {
+      clockMs = 29_000;
+      return { ok: true, providerMessageId: randomId("wamid.") };
+    });
+    const again = await drainOutbox(typed, fast, { ...opts(), budgetMs: 40_000, clock: () => clockMs, senderTimeoutMs: 5_000 });
+    assert.equal(again.sent, 1);
   });
 
   it("dos drainOutbox en paralelo envían una sola vez cada dedupe_key", async () => {

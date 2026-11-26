@@ -17,10 +17,13 @@ type ComposerProps = {
   businessName: string;
   counts: Record<ContactSegment, number>;
   remaining: number;
+  // Envíos que le quedan al negocio este mes (lo calcula el servidor).
+  remainingSends: number;
+  messagingOff: boolean;
   canSchedule: boolean;
 };
 
-export function CampaignComposer({ businessName, counts, remaining, canSchedule }: ComposerProps) {
+export function CampaignComposer({ businessName, counts, remaining, remainingSends, messagingOff, canSchedule }: ComposerProps) {
   const api = useMessagesApi();
   const [segment, setSegment] = useState<ContactSegment>("todos");
   const [text, setText] = useState("");
@@ -36,6 +39,9 @@ export function CampaignComposer({ businessName, counts, remaining, canSchedule 
   const length = Array.from(text).length;
   const recipients = counts[segment];
   const noQuota = remaining <= 0;
+  const noSends = remainingSends <= 0;
+  const blocked = noQuota || noSends || messagingOff;
+  const capped = recipients > remainingSends;
   const preview = renderPreview(buildTemplate("campaign", { firstName: "Ana", businessName, campaignText: text.trim() || "…" }));
 
   function ask(kind: "now" | "later") {
@@ -115,9 +121,14 @@ export function CampaignComposer({ businessName, counts, remaining, canSchedule 
         <p className="text-[14px] font-medium">
           {noQuota ? "Ya usaste tus campañas de este mes." : remaining === 1 ? "Te queda 1 campaña este mes." : `Te quedan ${remaining} campañas este mes.`}
         </p>
+        {noSends && !noQuota ? <p className="text-[14px] font-medium">Ya no te quedan envíos este mes.</p> : null}
         {confirming ? (
           <ConfirmBar
-            question={`Se enviará a ${people(recipients)}. ¿Confirmas?`}
+            question={
+              capped
+                ? `Se enviará a los primeros ${remainingSends} de ${recipients}: es lo que queda de tu plan este mes. ¿Confirmas?`
+                : `Se enviará a ${people(recipients)}. ¿Confirmas?`
+            }
             confirmLabel="Sí, enviar"
             cancelLabel="Cancelar"
             pendingLabel="Enviando…"
@@ -127,11 +138,11 @@ export function CampaignComposer({ businessName, counts, remaining, canSchedule 
           />
         ) : (
           <div className="flex flex-col gap-2 sm:flex-row">
-            <button ref={sendRef} type="button" disabled={noQuota || pending} onClick={() => ask("now")} className={`${PRIMARY_BUTTON} w-full sm:w-auto`}>
+            <button ref={sendRef} type="button" disabled={blocked || pending} onClick={() => ask("now")} className={`${PRIMARY_BUTTON} w-full sm:w-auto`}>
               Enviar ahora
             </button>
             {canSchedule ? (
-              <button type="button" disabled={noQuota || pending} onClick={() => ask("later")} className={`${QUIET_BUTTON} h-12 w-full px-6 text-[15px] sm:w-auto`}>
+              <button type="button" disabled={blocked || pending} onClick={() => ask("later")} className={`${QUIET_BUTTON} h-12 w-full px-6 text-[15px] sm:w-auto`}>
                 Programar
               </button>
             ) : null}

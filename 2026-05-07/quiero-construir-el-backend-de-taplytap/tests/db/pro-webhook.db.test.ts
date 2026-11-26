@@ -234,7 +234,7 @@ describe("webhook entrante de WhatsApp", () => {
         throw new Error("no se envían plantillas desde el webhook");
       },
       async sendText(input) {
-        if (!healthy) return { ok: false, retryable: true, error: "WhatsApp 500" };
+        if (!healthy) return { ok: false, kind: "retryable", retryable: true, error: "WhatsApp 500" };
         texts.push(input);
         return { ok: true, providerMessageId: randomId("wamid.") };
       },

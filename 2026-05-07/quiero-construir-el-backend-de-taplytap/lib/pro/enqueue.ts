@@ -38,6 +38,14 @@ const PAGE_SIZE = 500;
 const BUSINESS_PAGE = 100; // máximo de ids en cada .in("id", ids)
 const INACTIVE_MAX_DAYS = 60; // pasado este tiempo sin visitar, ya no se le avisa al contacto
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+// Vigencia de cada tipo de mensaje: pasado ese plazo ya no se envía (ver pro_claim_outbox).
+const WELCOME_TTL_MS = 48 * HOUR_MS;
+const INACTIVE_TTL_MS = 7 * DAY_MS;
+const CAMPAIGN_TTL_MS = 48 * HOUR_MS;
+// Una campaña que sigue programada más de 6 horas después de su hora nunca salió a tiempo (por ejemplo,
+// con los mensajes apagados): se cancela en vez de enviarla tarde.
+const CAMPAIGN_STALE_MS = 6 * HOUR_MS;
 const RESCUE_AFTER_MS = 15 * 60_000;
 const COMPLETE_PER_RUN = 200;
 const CONCURRENCY = 10;
@@ -117,6 +125,13 @@ function inactiveSchedule(now: Date): Date {
 function mxDay(date: Date): string {
   const { year, month, day } = zonedParts(date, MX_TIME_ZONE);
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+// Último segundo (23:59:59) del día calendario de `date` en Ciudad de México.
+function endOfMxDay(date: Date): Date {
+  const { year, month, day } = zonedParts(date, MX_TIME_ZONE);
+  const next = nextDay(year, month, day);
+  return new Date(mxLocalHour(next.year, next.month, next.day, 0).getTime() - 1000);
 }
 
 function nextDay(year: number, month: number, day: number): { year: number; month: number; day: number } {
@@ -200,6 +215,7 @@ type Job = {
   template: ReturnType<typeof buildTemplate>;
   key: string;
   scheduledFor: Date;
+  expiresAt: Date;
 };
 
 async function enqueueOne(db: Db, businessId: string, job: Job): Promise<boolean> {
@@ -212,6 +228,7 @@ async function enqueueOne(db: Db, businessId: string, job: Job): Promise<boolean
     p_template_params: job.template.params,
     p_dedupe_key: job.key,
     p_scheduled_for: job.scheduledFor.toISOString(),
+    p_expires_at: job.expiresAt.toISOString(),
   });
   // Solo el código: el mensaje del error de base podría traer datos del contacto.
   if (error) throw new Error(`pro_enqueue_message falló (${error.code ?? "sin código"})`);
@@ -271,6 +288,7 @@ export async function enqueueWelcome(
     template: buildTemplate("welcome", { firstName: firstNameOf(contact.name), businessName: business.name }),
     key: dedupeKey("welcome", { contactId: contact.id }),
     scheduledFor: input.now,
+    expiresAt: new Date(input.now.getTime() + WELCOME_TTL_MS),
   });
 }
 
@@ -321,6 +339,7 @@ export async function enqueueBirthdays(db: Db, now: Date, opts?: EnqueueOptions)
   if (isOff(opts)) return 0;
   const year = zonedParts(now, MX_TIME_ZONE).year;
   const scheduledFor = birthdaySchedule(now);
+  const expiresAt = endOfMxDay(now);
 
   return scanDaily(db, "birthday", now, opts, async (business, stop) => {
     let inserted = 0;
@@ -337,6 +356,7 @@ export async function enqueueBirthdays(db: Db, now: Date, opts?: EnqueueOptions)
           template: buildTemplate("birthday", { firstName: firstNameOf(contact.name), businessName: business.name }),
           key: dedupeKey("birthday", { contactId: contact.id, year }),
           scheduledFor,
+          expiresAt,
         }));
       const result = await enqueueMany(db, business.id, jobs);
       inserted += result.inserted;
@@ -356,6 +376,7 @@ export async function enqueueInactive(db: Db, now: Date, opts?: EnqueueOptions):
     inactiveAfter: new Date(now.getTime() - INACTIVE_MAX_DAYS * DAY_MS).toISOString(),
   };
   const scheduledFor = inactiveSchedule(now);
+  const expiresAt = new Date(scheduledFor.getTime() + INACTIVE_TTL_MS);
 
   return scanDaily(db, "inactive", now, opts, async (business, stop) => {
     let inserted = 0;
@@ -370,6 +391,7 @@ export async function enqueueInactive(db: Db, now: Date, opts?: EnqueueOptions):
         // Una vez por periodo de inactividad: la clave cambia solo cuando el contacto vuelve a visitar.
         key: dedupeKey("inactive", { contactId: contact.id, lastVisitDate: shortDate(contact.last_visit_at) }),
         scheduledFor,
+        expiresAt,
       }));
       const result = await enqueueMany(db, business.id, jobs);
       inserted += result.inserted;
@@ -381,7 +403,7 @@ export async function enqueueInactive(db: Db, now: Date, opts?: EnqueueOptions):
 
 // --- Campañas ---------------------------------------------------------------------------------
 
-type DueCampaign = { id: string; business_id: string; segment: ContactSegment; text: string };
+type DueCampaign = { id: string; business_id: string; segment: ContactSegment; text: string; scheduled_for: string };
 
 async function setCampaignStatus(db: Db, id: string, from: "scheduled" | "queued", to: "queued" | "cancelled" | "scheduled"): Promise<boolean> {
   const { data, error } = await db.from("campaigns").update({ status: to }).eq("id", id).eq("status", from).select("id");
@@ -432,6 +454,7 @@ async function expandCampaign(
       }),
       key: dedupeKey("campaign", { contactId: contact.id, campaignId: campaign.id }),
       scheduledFor: now,
+      expiresAt: new Date(new Date(campaign.scheduled_for).getTime() + CAMPAIGN_TTL_MS),
     }));
     const result = await enqueueMany(db, campaign.business_id, jobs);
     progress.processed += matching.length;
@@ -471,7 +494,7 @@ export async function enqueueDueCampaigns(db: Db, now: Date, opts?: EnqueueOptio
 
   const { data, error } = await db
     .from("campaigns")
-    .select("id, business_id, segment, text")
+    .select("id, business_id, segment, text, scheduled_for")
     .eq("status", "scheduled")
     .lte("scheduled_for", now.toISOString())
     .order("scheduled_for", { ascending: true })
@@ -481,6 +504,15 @@ export async function enqueueDueCampaigns(db: Db, now: Date, opts?: EnqueueOptio
   let total = 0;
   for (const campaign of (data ?? []) as DueCampaign[]) {
     if (stop()) break;
+    // Nunca salió a tiempo: se cancela sin encolar nada.
+    if (now.getTime() - new Date(campaign.scheduled_for).getTime() > CAMPAIGN_STALE_MS) {
+      try {
+        await setCampaignStatus(db, campaign.id, "scheduled", "cancelled");
+      } catch (staleError) {
+        logServerError("pro/enqueue campaign", staleError);
+      }
+      continue;
+    }
     const progress: Expansion = { processed: 0, inserted: 0, failed: 0, interrupted: false };
     let claimed = false;
     try {

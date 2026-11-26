@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isProCaptureEnabled } from "@/lib/pro/flags";
+import { messagingMode } from "@/lib/pro/messaging";
 import { WINDOW_ERROR, createCampaign, listCampaigns } from "@/lib/pro/messages-owner";
 import {
   disabledResponse,
@@ -50,6 +51,7 @@ export async function POST(request: NextRequest) {
     owner.userId,
     { segment, text: record.text, scheduledFor },
     new Date(),
+    messagingMode(process.env),
   );
   if (result.ok) return NextResponse.json({ campaign: result.campaign }, { status: 201 });
   if (result.reason === "invalid") return NextResponse.json({ error: result.error }, { status: 400 });

@@ -25,7 +25,7 @@ function OffNotice() {
 }
 
 export function MessagesClient({ overview, messagingOff, planRequestHref, nowIso }: MessagesClientProps) {
-  const { business, usage, settings, campaignsThisMonth, segmentCounts, campaigns } = overview;
+  const { business, usage, settings, campaignsThisMonth, segmentCounts, remainingSends, campaigns } = overview;
   const remaining = Math.max(0, campaignsThisMonth.allowed - campaignsThisMonth.used);
 
   return (
@@ -43,7 +43,14 @@ export function MessagesClient({ overview, messagingOff, planRequestHref, nowIso
           {campaignsThisMonth.allowed === 0 ? (
             <p className="text-[15px] font-medium">Las campañas están disponibles desde el plan Intermedio.</p>
           ) : (
-            <CampaignComposer businessName={business.name} counts={segmentCounts} remaining={remaining} canSchedule={canSchedule(business.plan)} />
+            <CampaignComposer
+              businessName={business.name}
+              counts={segmentCounts}
+              remaining={remaining}
+              remainingSends={remainingSends}
+              messagingOff={messagingOff}
+              canSchedule={canSchedule(business.plan)}
+            />
           )}
         </Bezel>
       </section>

@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { completeCampaigns, enqueueBirthdays, enqueueDueCampaigns, enqueueInactive } from "@/lib/pro/enqueue";
 import { messagingMode } from "@/lib/pro/messaging";
 import { drainOutbox, type DrainSummary } from "@/lib/pro/outbox";
-import { senderFromEnv } from "@/lib/pro/sender";
+import { senderFromEnv, type MessageSender } from "@/lib/pro/sender";
 import type { Database } from "@/lib/types";
 import { logServerError } from "@/lib/server-log";
 
@@ -16,6 +16,8 @@ export type JobDeps = {
   now: Date;
   // Reloj en ms (por omisión Date.now); se inyecta en pruebas para controlar el presupuesto de tiempo.
   clock?: () => number;
+  // Remitente a usar en vez del que sale del entorno (pruebas).
+  sender?: MessageSender | null;
 };
 
 export type JobResult = { status: number; body: Record<string, unknown> };
@@ -40,6 +42,7 @@ function addDrains(a: DrainSummary, b: DrainSummary): DrainSummary {
     skipped: a.skipped + b.skipped,
     released: a.released + b.released,
     errored: a.errored + b.errored,
+    ...(a.halted || b.halted ? { halted: true } : {}),
   };
 }
 
@@ -63,9 +66,9 @@ export async function runMessagesJob(deps: JobDeps): Promise<JobResult> {
   if (!isAuthorized(deps.authorization, secret)) return { status: 401, body: { ok: false, error: "No autorizado." } };
 
   try {
-    const sender = senderFromEnv(env);
+    const sender = deps.sender === undefined ? senderFromEnv(env) : deps.sender;
     if (!sender) {
-      if ((env.PRO_MESSAGING_MODE ?? "").trim().toLowerCase() === "whatsapp") {
+      if (messagingMode(env) === "whatsapp") {
         console.error("PRO_MESSAGING_MODE=whatsapp sin credenciales");
         return { status: 200, body: { ok: true, mode: "off", reason: "missing_credentials" } };
       }
@@ -79,6 +82,11 @@ export async function runMessagesJob(deps: JobDeps): Promise<JobResult> {
 
     // 1) Primero se envía lo que ya estaba en cola: revisar a todos los contactos nunca debe retrasarlo.
     const firstDrain = await drainOutbox(db, sender, { ...drainBase, budgetMs: FIRST_DRAIN_MS });
+
+    // Un error de cuenta, permisos o plantilla detiene todo: ni se encola ni se vuelve a intentar enviar.
+    if (firstDrain.halted) {
+      return { status: 200, body: { ok: true, mode: messagingMode(env), halted: true, drained: firstDrain } };
+    }
 
     // 2) Encoladores con un límite de tiempo compartido. Cada uno va en su propio try/catch: si uno
     // falla, los demás y el envío siguen.

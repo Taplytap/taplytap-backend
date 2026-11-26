@@ -50,7 +50,7 @@ test("secreto correcto con el modo apagado responde 200 y no toca la base", asyn
 });
 
 test("whatsapp sin credenciales responde mode off con la razón y no toca la base", async () => {
-  const env = { CRON_SECRET: "s3cret", PRO_CAPTURE_ENABLED: "true", PRO_MESSAGING_MODE: " WhatsApp " };
+  const env = { CRON_SECRET: "s3cret", PRO_CAPTURE_ENABLED: "true", PRO_MESSAGING_MODE: " whatsapp " };
   const d = deps(env, "Bearer s3cret");
   const logged: unknown[][] = [];
   const original = console.error;
@@ -98,7 +98,7 @@ function fakeDb(onRpc: (fn: string, nth: number) => Reply | undefined, onFrom?: 
     rpc: (fn: string) => {
       log.push(`rpc:${fn}`);
       const reply = onRpc(fn, bump(`rpc:${fn}`));
-      return Promise.resolve(reply ?? { data: fn === "pro_begin_send" ? [{ whatsapp: "5500000000" }] : fn === "pro_mark_sent" ? true : [], error: null });
+      return Promise.resolve(reply ?? { data: fn === "pro_begin_send" ? [{ whatsapp: "5500000000" }] : fn === "pro_mark_sent" || fn === "pro_release_claim" ? true : [], error: null });
     },
   } as unknown as SupabaseClient<Database>;
   return { db, log, count: (key: string) => counts.get(key) ?? 0 };
@@ -166,4 +166,25 @@ test("los encoladores comparten un límite de 15 s: pasado el límite los demás
   assert.equal(result.status, 200);
   assert.equal(fake.count("from:message_settings"), 1, "inactivos no empieza con el límite vencido");
   assert.equal(fake.count("rpc:pro_claim_outbox"), 2, "quedan 29 s: el segundo envío corre");
+});
+
+test("si el primer envío se detiene por un error fatal no revisa a nadie ni vuelve a enviar y responde halted", async () => {
+  const fake = fakeDb((fn, nth) => (fn === "pro_claim_outbox" ? { data: [row(`r${nth}`), row(`s${nth}`)], error: null } : undefined));
+  const fatalSender = {
+    sendTemplate: async () => ({ ok: false as const, kind: "fatal" as const, retryable: false, error: "WhatsApp 401 (code 190)" }),
+  };
+  const result = await runMessagesJob({
+    env: ENV as NodeJS.ProcessEnv,
+    authorization: "Bearer s3cret",
+    getDb: () => fake.db,
+    now: NOW,
+    clock: () => 1_000,
+    sender: fatalSender,
+  });
+  assert.equal(result.status, 200);
+  const body = result.body as { halted?: boolean; drained: { released: number; halted?: boolean } };
+  assert.equal(body.halted, true);
+  assert.equal(body.drained.released, 2);
+  assert.equal(fake.count("rpc:pro_claim_outbox"), 1, "no hay segundo envío");
+  assert.equal(fake.count("from:message_settings"), 0, "no se revisa a nadie");
 });

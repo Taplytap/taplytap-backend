@@ -1,7 +1,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { MX_TIME_ZONE, SEGMENTS, inactiveCutoff, isBirthdayThisMonth, zonedParts, type ContactSegment } from "@/lib/pro/contacts";
 import { CAMPAIGN_RECIPIENT_CAP } from "@/lib/pro/enqueue";
-import { campaignsPerMonth, canSchedule, monthlyCap, planAllows, validateCampaignText, type MessageKind } from "@/lib/pro/messaging";
+import {
+  campaignsPerMonth,
+  canSchedule,
+  monthlyCap,
+  planAllows,
+  validateCampaignText,
+  type MessageKind,
+  type MessagingMode,
+} from "@/lib/pro/messaging";
 import { getOwnerBusiness, isUuid } from "@/lib/pro/owner";
 import type { PlanId } from "@/lib/pro/plans";
 import { logServerError } from "@/lib/server-log";
@@ -29,6 +37,8 @@ export type MessagingOverview = {
   settings: AutomationSettings;
   campaignsThisMonth: { used: number; allowed: number };
   segmentCounts: Record<ContactSegment, number>;
+  // Envíos que le quedan al negocio este mes (tope del plan menos lo enviado; nunca negativo).
+  remainingSends: number;
   campaigns: CampaignRow[];
 };
 export type CampaignInput = { segment: string; text: unknown; scheduledFor: Date | null };
@@ -37,6 +47,7 @@ type Failure = { ok: false; reason: "not_found" | "error" };
 
 export const QUOTA_ERROR = "Ya usaste tus campañas de este mes.";
 export const WINDOW_ERROR = "Elige una fecha dentro de los próximos 60 días.";
+export const MESSAGING_OFF_ERROR = "Los mensajes aún no están activos en tu cuenta.";
 const NO_CAMPAIGNS = "Las campañas están disponibles desde el plan Intermedio.";
 const PRO_ONLY = "Programar campañas está disponible en el plan Pro.";
 const EMPTY_SEGMENT = "No hay clientes en ese grupo.";
@@ -89,6 +100,11 @@ function mxMonth(now: Date): { key: string; start: string; end: string } {
     start: new Date(startUtc - mxOffsetMs(startUtc)).toISOString(),
     end: new Date(endUtc - mxOffsetMs(endUtc)).toISOString(),
   };
+}
+
+// Envíos que quedan este mes: tope menos enviados, nunca negativo.
+export function remainingSends(cap: number, sent: number): number {
+  return Math.max(0, cap - sent);
 }
 
 function serializeCampaign(c: Campaign): CampaignRow {
@@ -182,6 +198,7 @@ export async function getMessagingOverview(db: Db, userId: string, now: Date): P
     },
     campaignsThisMonth: { used, allowed: campaignsPerMonth(business.plan) },
     segmentCounts: { todos, frecuentes, inactivos, "cumple-mes": cumpleMes },
+    remainingSends: remainingSends(monthlyCap(business.plan), usage.data?.sent ?? 0),
     campaigns: (history.data ?? []).map(serializeCampaign),
   };
 }
@@ -221,10 +238,13 @@ export async function createCampaign(
   userId: string,
   input: CampaignInput,
   now: Date,
+  mode: MessagingMode,
 ): Promise<{ ok: true; campaign: CampaignRow } | Invalid | Failure> {
   const business = await safeBusiness(db, userId);
   if (business === "error") return { ok: false, reason: "error" };
   if (!business) return { ok: false, reason: "not_found" };
+  // Con los mensajes apagados una campaña nunca saldría a tiempo: no se crea.
+  if (mode === "off") return invalid(MESSAGING_OFF_ERROR);
 
   const allowed = campaignsPerMonth(business.plan);
   if (allowed === 0 || !planAllows(business.plan, "campaign")) return invalid(NO_CAMPAIGNS);

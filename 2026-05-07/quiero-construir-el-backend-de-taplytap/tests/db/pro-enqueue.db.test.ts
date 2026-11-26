@@ -1008,3 +1008,46 @@ describe("runMessagesJob con encoladores", () => {
     assert.equal((await outboxFor(lapsed)).length, 2); // aviso de inactivo + campaña
   });
 });
+
+describe("vigencia de los mensajes y campañas vencidas (R13)", () => {
+  const exp = async (contactId: string): Promise<number> =>
+    new Date(((await outboxFor(contactId))[0] as unknown as { expires_at: string }).expires_at).getTime();
+
+  it("bienvenida vence a las 48 horas; cumpleaños a las 23:59:59 de ese día en México; inactivo a los 7 días de su hora", async () => {
+    const business = await newBusiness("pro", { welcome_on: true, birthday_on: true, inactive_on: true });
+    const welcome = await newContact(business);
+    const birthday = await newContact(business, { birthday: "1990-06-15" });
+    const inactive = await newContact(business, { last_visit_at: "2031-05-02T03:00:00Z" });
+
+    await enqueueWelcome(typed, { businessId: business, contactId: welcome, now: NOON }, LOG);
+    await enqueueBirthdays(typed, NOON, LOG);
+    await enqueueInactive(typed, NOON, LOG);
+
+    assert.equal(await exp(welcome), NOON.getTime() + 48 * 3_600_000);
+    assert.equal(await exp(birthday), new Date("2031-06-16T05:59:59Z").getTime()); // 23:59:59 en México
+    assert.equal(await exp(inactive), NOON.getTime() + 7 * 86_400_000);
+  });
+
+  it("campaña: cada renglón vence 48 horas después de la hora programada", async () => {
+    const business = await newBusiness("pro", null);
+    const contact = await newContact(business);
+    const scheduled = new Date(NOON.getTime() - 3_600_000);
+    await newCampaign(business, "todos", { scheduled_for: scheduled.toISOString() });
+    await enqueueDueCampaigns(typed, NOON, LOG);
+    assert.equal(await exp(contact), scheduled.getTime() + 48 * 3_600_000);
+  });
+
+  it("una campaña programada más de 6 horas antes de ahora se cancela y no se expande; con 5 horas sí", async () => {
+    const business = await newBusiness("pro", null);
+    await newContact(business);
+    const stale = await newCampaign(business, "todos", { scheduled_for: new Date(NOON.getTime() - 7 * 3_600_000).toISOString() });
+    await enqueueDueCampaigns(typed, NOON, LOG);
+    assert.deepEqual(await campaignRow(stale), { status: "cancelled", recipients_count: null });
+    assert.deepEqual(await outboxOfBusiness(business), []);
+
+    const recent = await newCampaign(business, "todos", { scheduled_for: new Date(NOON.getTime() - 5 * 3_600_000).toISOString() });
+    await enqueueDueCampaigns(typed, NOON, LOG);
+    assert.equal((await campaignRow(recent)).status, "queued");
+    assert.equal((await outboxOfBusiness(business)).length, 1);
+  });
+});

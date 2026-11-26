@@ -76,9 +76,9 @@ test("429 y 5xx son reintentables; otros 4xx no", async () => {
 
 test("el error usa el tipo si no hay código y funciona con cuerpo no JSON", async () => {
   const typed = await sender(fakeFetch(() => json(400, { error: { type: "OAuthException" } }))).sendTemplate(INPUT);
-  assert.deepEqual(typed, { ok: false, retryable: false, error: "WhatsApp 400 (OAuthException)" });
+  assert.deepEqual(typed, { ok: false, kind: "permanent", retryable: false, error: "WhatsApp 400 (OAuthException)" });
   const html = await sender(fakeFetch(() => new Response("<html>bad gateway</html>", { status: 502 }))).sendTemplate(INPUT);
-  assert.deepEqual(html, { ok: false, retryable: true, error: "WhatsApp 502" });
+  assert.deepEqual(html, { ok: false, kind: "retryable", retryable: true, error: "WhatsApp 502" });
 });
 
 test("el error nunca incluye el token ni el teléfono aunque Meta los devuelva", async () => {
@@ -119,7 +119,7 @@ test("el tiempo límite aborta la solicitud y es reintentable", async () => {
       init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
     })) as unknown as typeof fetch;
   const result = await sender(hanging, { timeoutMs: 20 }).sendTemplate(INPUT);
-  assert.deepEqual(result, { ok: false, retryable: true, error: "WhatsApp: tiempo agotado." });
+  assert.deepEqual(result, { ok: false, kind: "retryable", retryable: true, error: "WhatsApp: tiempo agotado." });
 });
 
 test("un número que no son 10 dígitos nunca llama a fetch", async () => {
@@ -127,7 +127,7 @@ test("un número que no son 10 dígitos nunca llama a fetch", async () => {
   const s = sender(fakeFetch(() => json(200, {}), calls));
   for (const to of ["", "123", "52" + PHONE, "+52" + PHONE, "33123456789", "33123abcde", ` ${PHONE}`]) {
     const result = await s.sendTemplate({ ...INPUT, to });
-    assert.deepEqual(result, { ok: false, retryable: false, error: "Número inválido." }, to);
+    assert.deepEqual(result, { ok: false, kind: "permanent", retryable: false, error: "Número inválido." }, to);
   }
   assert.equal(calls.length, 0);
 });
@@ -185,7 +185,7 @@ test("sendText rechaza número o texto inválidos sin llamar a la red", async ()
   const calls: Call[] = [];
   const s = sender(fakeFetch(() => json(200, {}), calls));
   const badPhone = await s.sendText!({ to: "123", body: "hola" });
-  assert.deepEqual(badPhone, { ok: false, retryable: false, error: "Número inválido." });
+  assert.deepEqual(badPhone, { ok: false, kind: "permanent", retryable: false, error: "Número inválido." });
   const empty = await s.sendText!({ to: PHONE, body: "   " });
   assert.equal(empty.ok, false);
   assert.equal(calls.length, 0);
@@ -194,12 +194,12 @@ test("sendText rechaza número o texto inválidos sin llamar a la red", async ()
 test("sendText sanea errores, marca reintentables y no filtra el token ni el teléfono", async () => {
   const body = { error: { code: 131047, message: `fallo para 52${PHONE}`, error_data: { details: PHONE } } };
   const r400 = await sender(fakeFetch(() => json(400, body))).sendText!({ to: PHONE, body: "hola" });
-  assert.deepEqual(r400, { ok: false, retryable: false, error: "WhatsApp 400 (code 131047)" });
+  assert.deepEqual(r400, { ok: false, kind: "permanent", retryable: false, error: "WhatsApp 400 (code 131047)" });
   const r500 = await sender(fakeFetch(() => json(500, {}))).sendText!({ to: PHONE, body: "hola" });
   assert.equal(r500.ok, false);
   if (!r500.ok) assert.equal(r500.retryable, true);
   const net = await sender(fakeFetch(() => { throw new Error(`boom ${TOKEN} ${PHONE}`); })).sendText!({ to: PHONE, body: "hola" });
-  assert.deepEqual(net, { ok: false, retryable: true, error: "WhatsApp: error de red." });
+  assert.deepEqual(net, { ok: false, kind: "retryable", retryable: true, error: "WhatsApp: error de red." });
 });
 
 test("sendText respeta el tiempo límite", async () => {
@@ -207,11 +207,63 @@ test("sendText respeta el tiempo límite", async () => {
     (call.init.signal as AbortSignal).addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
   }));
   const result = await sender(slow, { timeoutMs: 20 }).sendText!({ to: PHONE, body: "hola" });
-  assert.deepEqual(result, { ok: false, retryable: true, error: "WhatsApp: tiempo agotado." });
+  assert.deepEqual(result, { ok: false, kind: "retryable", retryable: true, error: "WhatsApp: tiempo agotado." });
 });
 
 test("el sender de log también responde texto sin enviar nada", async () => {
   const result = await createLogSender().sendText!({ to: PHONE, body: "hola" });
   assert.equal(result.ok, true);
   if (result.ok) assert.match(result.providerMessageId ?? "", /^log-/);
+});
+
+test("clasifica los errores del proveedor por estado HTTP y código de Meta", async () => {
+  const cases: [number, number | undefined, string][] = [
+    [401, 190, "fatal"],
+    [401, undefined, "fatal"],
+    [403, undefined, "fatal"],
+    [400, 190, "fatal"],
+    [400, 10, "fatal"],
+    [400, 200, "fatal"],
+    [400, 299, "fatal"],
+    [400, 368, "fatal"],
+    [400, 131031, "fatal"],
+    [400, 132000, "fatal"],
+    [400, 132001, "fatal"],
+    [400, 132005, "fatal"],
+    [400, 132007, "fatal"],
+    [400, 132012, "fatal"],
+    [400, 132015, "fatal"],
+    [400, 132016, "fatal"],
+    [429, undefined, "retryable"],
+    [500, undefined, "retryable"],
+    [503, 1, "retryable"],
+    [400, 4, "retryable"],
+    [400, 80007, "retryable"],
+    [400, 130429, "retryable"],
+    [400, 131048, "retryable"],
+    [400, 131056, "retryable"],
+    [400, 131000, "retryable"],
+    [400, 131016, "retryable"],
+    [400, 133004, "retryable"],
+    [400, 131050, "opted_out"],
+    [400, 131026, "permanent"],
+    [400, 131049, "permanent"],
+    [400, undefined, "permanent"],
+  ];
+  for (const [status, code, kind] of cases) {
+    const body = code === undefined ? { error: { type: "OAuthException" } } : { error: { code, type: "OAuthException" } };
+    const result = await sender(fakeFetch(() => json(status, body))).sendTemplate(INPUT);
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(result.kind, kind, `status ${status} code ${code}`);
+      assert.equal(result.retryable, kind === "retryable", `retryable ${status} ${code}`);
+    }
+  }
+});
+
+test("los fallos de red y de validación local tienen su clase", async () => {
+  const net = await sender(fakeFetch(() => Promise.reject(new Error("boom")))).sendTemplate(INPUT);
+  assert.equal(net.ok === false && net.kind, "retryable");
+  const bad = await sender(fakeFetch(() => json(200, {}))).sendTemplate({ ...INPUT, to: "123" });
+  assert.equal(bad.ok === false && bad.kind, "permanent");
 });

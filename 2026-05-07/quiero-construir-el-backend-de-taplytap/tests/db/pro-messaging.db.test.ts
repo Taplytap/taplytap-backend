@@ -71,17 +71,18 @@ async function newContact(
 async function enqueue(
   businessId: string,
   contactId: string,
-  opts: { campaignId?: string | null; key?: string; scheduledFor?: string } = {},
+  opts: { campaignId?: string | null; key?: string; scheduledFor?: string; kind?: string; expiresAt?: string | null } = {},
 ): Promise<boolean> {
   const { data, error } = await db.rpc("pro_enqueue_message", {
     p_business_id: businessId,
     p_contact_id: contactId,
-    p_kind: opts.campaignId ? "campaign" : "welcome",
+    p_kind: opts.kind ?? (opts.campaignId ? "campaign" : "welcome"),
     p_campaign_id: opts.campaignId ?? null,
     p_template_name: "bienvenida",
     p_template_params: ["Ana"],
     p_dedupe_key: opts.key ?? randomId("k"),
     p_scheduled_for: opts.scheduledFor ?? at(-5),
+    p_expires_at: opts.expiresAt ?? null,
   });
   assert.equal(error, null, error?.message);
   return data as boolean;
@@ -766,6 +767,7 @@ describe("permisos", () => {
       ["pro_opt_out", { p_business_id: zero, p_whatsapp: "0000000000", p_now: at(0) }],
       ["pro_begin_send", { p_id: zero, p_now: at(0) }],
       ["pro_release_claim", { p_id: zero }],
+      ["pro_skip_claimed", { p_id: zero, p_reason: "x" }],
     ];
     for (const [fn, args] of calls) {
       const { error } = await anon.rpc(fn, args);
@@ -797,5 +799,100 @@ describe("permisos", () => {
     assert.notEqual(claimRes.error, null, "authenticated ejecutó pro_claim_outbox");
     const beginRes = await client.rpc("pro_begin_send", { p_id: zero, p_now: at(0) });
     assert.notEqual(beginRes.error, null, "authenticated ejecutó pro_begin_send");
+  });
+});
+
+describe("expiración y prioridad (R13)", () => {
+  it("un renglón vencido se omite como expired y nunca se toma; uno vigente sí", async () => {
+    const business = await newBusiness("pro");
+    const old = await newContact(business);
+    const fresh = await newContact(business);
+    await enqueue(business, old.id, { kind: "birthday", expiresAt: at(-1) });
+    await enqueue(business, fresh.id, { kind: "birthday", expiresAt: at(60) });
+    const rows = await claim(10, 100);
+    assert.deepEqual(rows.map((row) => row.contact_id), [fresh.id]);
+    const expired = await outboxFor(old.id);
+    assert.equal(expired.status, "skipped");
+    assert.equal((expired as Row & { skip_reason: string }).skip_reason, "expired");
+  });
+
+  it("pro_begin_send también rechaza un renglón ya vencido", async () => {
+    const business = await newBusiness("pro");
+    await db.from("message_settings").insert({ business_id: business, welcome_on: true });
+    const contact = await newContact(business);
+    await enqueue(business, contact.id, { expiresAt: at(30) });
+    const [row] = await claim(10, 100, at(0));
+    const { data, error } = await db.rpc("pro_begin_send", { p_id: row.id, p_now: at(31) });
+    assert.equal(error, null, error?.message);
+    assert.deepEqual(data, []);
+    const after = await outboxFor(contact.id);
+    assert.equal(after.status, "skipped");
+    assert.equal(after.skip_reason, "expired");
+  });
+
+  it("una bienvenida encolada después de una campaña grande sale antes que los renglones de la campaña", async () => {
+    const business = await newBusiness("pro");
+    const { data: campaign } = await db
+      .from("campaigns")
+      .insert({ business_id: business, segment: "todos", text: "Promo", status: "queued", scheduled_for: at(-60) })
+      .select("id")
+      .single();
+    const campaignContacts = [await newContact(business), await newContact(business), await newContact(business)];
+    for (const contact of campaignContacts) {
+      await enqueue(business, contact.id, { campaignId: campaign?.id as string, scheduledFor: at(-30) });
+    }
+    const welcome = await newContact(business);
+    await enqueue(business, welcome.id, { kind: "welcome", scheduledFor: at(-1) });
+    const rows = await claim(2, 100);
+    assert.equal(rows[0].contact_id, welcome.id);
+    assert.equal(rows.length, 2);
+  });
+
+  it("orden por tipo: bienvenida, cumpleaños, inactivo, campaña", async () => {
+    const business = await newBusiness("pro");
+    const kinds = ["campaign", "inactive", "birthday", "welcome"] as const;
+    const byKind = new Map<string, string>();
+    for (const kind of kinds) {
+      const contact = await newContact(business);
+      byKind.set(contact.id, kind);
+      let campaignId: string | null = null;
+      if (kind === "campaign") {
+        const { data } = await db
+          .from("campaigns")
+          .insert({ business_id: business, segment: "todos", text: "Promo", status: "queued", scheduled_for: at(-60) })
+          .select("id")
+          .single();
+        campaignId = data?.id as string;
+      }
+      await enqueue(business, contact.id, { kind, campaignId, scheduledFor: at(-10) });
+    }
+    const rows = await claim(10, 100);
+    assert.deepEqual(rows.map((row) => byKind.get(row.contact_id)), ["welcome", "birthday", "inactive", "campaign"]);
+  });
+
+  it("atorado en sending: con menos de 3 intentos vuelve a la cola; con 3 pasa a failed / stale", async () => {
+    const business = await newBusiness("pro");
+    const [contact] = await queueMany(business, 1);
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const rows = await claim(10, 100, at(attempt * 20));
+      assert.equal(rows.length, 1, `intento ${attempt}`);
+      assert.equal(rows[0].attempts, attempt);
+    }
+    assert.equal((await claim(10, 100, at(100))).length, 0);
+    const final = await outboxFor(contact.id);
+    assert.equal(final.status, "failed");
+    assert.equal(final.last_error, "stale");
+  });
+
+  it("pro_skip_claimed solo actúa desde sending", async () => {
+    const business = await newBusiness("pro");
+    const [contact] = await queueMany(business, 1);
+    const row0 = await outboxFor(contact.id);
+    assert.equal((await db.rpc("pro_skip_claimed", { p_id: row0.id, p_reason: "opted_out" })).data, false);
+    const [row] = await claim(10, 100);
+    assert.equal((await db.rpc("pro_skip_claimed", { p_id: row.id, p_reason: "opted_out" })).data, true);
+    const after = await outboxFor(contact.id);
+    assert.equal(after.status, "skipped");
+    assert.equal(after.skip_reason, "opted_out");
   });
 });

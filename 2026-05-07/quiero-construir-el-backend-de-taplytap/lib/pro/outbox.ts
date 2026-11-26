@@ -14,12 +14,17 @@ export type DrainSummary = {
   skipped: number;
   released: number;
   errored: number;
+  // Verdadero si un error de cuenta o de plantilla detuvo la corrida (lo no intentado volvió a la cola).
+  halted?: boolean;
 };
 
 const DEFAULT_BUDGET_MS = 40_000;
 // Esperas entre intentos de pro_mark_sent (3 intentos en total): el envío ya ocurrió, no se debe perder el registro.
 const MARK_SENT_RETRY_DELAYS_MS = [100, 300];
 const MAX_RECONCILE_LINES = 20;
+const DEFAULT_SENDER_TIMEOUT_MS = 10_000;
+// Margen sobre el tiempo máximo de un envío para no empezar uno que no cabe en el presupuesto.
+const BUDGET_MARGIN_MS = 2_000;
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -35,6 +40,8 @@ export async function drainOutbox(
     dailyCap: number;
     now: Date;
     budgetMs?: number;
+    // Tiempo máximo de un envío (el del remitente); por omisión 10 s.
+    senderTimeoutMs?: number;
     clock?: () => number;
     sleep?: (ms: number) => Promise<void>;
   },
@@ -43,7 +50,10 @@ export async function drainOutbox(
   const sleep = opts.sleep ?? realSleep;
   const clock = opts.clock ?? Date.now;
   const budgetMs = opts.budgetMs ?? DEFAULT_BUDGET_MS;
+  const senderTimeoutMs = opts.senderTimeoutMs ?? DEFAULT_SENDER_TIMEOUT_MS;
   const startedAt = clock();
+  // Sin tiempo para ni un solo envío: ni siquiera se toma nada de la cola.
+  if (budgetMs < senderTimeoutMs + BUDGET_MARGIN_MS) return summary;
   const nowIso = opts.now.toISOString();
 
   const { data: claimed, error: claimError } = await db.rpc("pro_claim_outbox", {
@@ -64,6 +74,7 @@ export async function drainOutbox(
   const unrecorded: { id: string; provider: string | null }[] = [];
   let senderThrows = 0;
   let lastThrowName = "";
+  let haltedBy = "";
 
   const markSent = async (id: string, providerMessageId: string | null): Promise<boolean | null> => {
     for (let attempt = 0; attempt <= MARK_SENT_RETRY_DELAYS_MS.length; attempt += 1) {
@@ -94,16 +105,20 @@ export async function drainOutbox(
     else if (data === "failed") summary.failed += 1;
   };
 
+  // Devuelve a la cola, sin gastar intento, lo que no se alcanzó a intentar.
+  const releaseFrom = async (index: number) => {
+    for (const pending of rows.slice(index)) {
+      const { data, error: releaseError } = await db.rpc("pro_release_claim", { p_id: pending.id });
+      if (releaseError) logServerError("drainOutbox pro_release_claim", releaseError);
+      else if (data === true) summary.released += 1;
+    }
+  };
+
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
 
-    if (clock() - startedAt > budgetMs) {
-      // Sin tiempo: lo que no se alcanzó a intentar vuelve a la cola sin gastar intento.
-      for (const pending of rows.slice(index)) {
-        const { data, error: releaseError } = await db.rpc("pro_release_claim", { p_id: pending.id });
-        if (releaseError) logServerError("drainOutbox pro_release_claim", releaseError);
-        else if (data === true) summary.released += 1;
-      }
+    if (budgetMs - (clock() - startedAt) < senderTimeoutMs + BUDGET_MARGIN_MS) {
+      await releaseFrom(index);
       break;
     }
 
@@ -137,7 +152,7 @@ export async function drainOutbox(
     } catch (error) {
       senderThrows += 1;
       lastThrowName = error instanceof Error ? error.name : typeof error;
-      result = { ok: false, retryable: true, error: "Error inesperado del proveedor." };
+      result = { ok: false, kind: "retryable", retryable: true, error: "Error inesperado del proveedor." };
     }
 
     if (result.ok) {
@@ -146,11 +161,30 @@ export async function drainOutbox(
         unrecorded.push({ id: row.id, provider: result.providerMessageId });
         summary.errored += 1;
       } else if (marked) summary.sent += 1;
+    } else if (result.kind === "fatal") {
+      // Problema de cuenta, permisos o plantilla: seguir solo gastaría intentos. Se libera este renglón y
+      // todos los pendientes, y se detiene la corrida. Solo se registra estado y código, nunca datos personales.
+      await releaseFrom(index);
+      summary.halted = true;
+      haltedBy = result.error;
+      break;
+    } else if (result.kind === "opted_out") {
+      // El cliente dejó de recibir mensajes comerciales: se le da de baja en este negocio y se omite el renglón.
+      const { error: optError } = await db.rpc("pro_opt_out", {
+        p_business_id: row.business_id,
+        p_whatsapp: whatsapp,
+        p_now: nowIso,
+      });
+      if (optError) logServerError("drainOutbox pro_opt_out", new Error(`pro_opt_out falló (${optError.code ?? "sin código"})`));
+      const { data: skippedRow, error: skipError } = await db.rpc("pro_skip_claimed", { p_id: row.id, p_reason: "opted_out" });
+      if (skipError) logServerError("drainOutbox pro_skip_claimed", skipError);
+      else if (skippedRow === true) summary.skipped += 1;
     } else {
       await markFailed(row.id, result.error, result.retryable);
     }
   }
 
+  if (haltedBy) logServerError("drainOutbox detenido", new Error(`el proveedor rechazó el envío: ${haltedBy}`));
   if (beginErrors > 0) logServerError("drainOutbox pro_begin_send", new Error(`pro_begin_send falló en ${beginErrors} renglones`));
   for (const item of unrecorded.slice(0, MAX_RECONCILE_LINES)) {
     logServerError(

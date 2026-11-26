@@ -1,9 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { messagingMode } from "@/lib/pro/messaging";
 
+// retryable: se reintenta luego; permanent: este mensaje no se puede enviar; fatal: la cuenta o la
+// plantilla tienen un problema y toda la corrida debe detenerse; opted_out: el cliente dejó de
+// recibir mensajes comerciales.
+export type FailureKind = "retryable" | "permanent" | "fatal" | "opted_out";
+
 export type SendResult =
   | { ok: true; providerMessageId: string | null }
-  | { ok: false; error: string; retryable: boolean };
+  | { ok: false; error: string; retryable: boolean; kind: FailureKind };
+
+function failure(kind: FailureKind, error: string): SendResult {
+  return { ok: false, kind, retryable: kind === "retryable", error };
+}
 
 export type MessageSender = {
   sendTemplate(input: {
@@ -54,6 +63,30 @@ function describeFailure(status: number, body: unknown): string {
   return `WhatsApp ${status}${detail}`;
 }
 
+function errorCode(body: unknown): number | null {
+  if (typeof body !== "object" || body === null) return null;
+  const err = (body as { error?: unknown }).error;
+  if (typeof err !== "object" || err === null) return null;
+  const code = (err as { code?: unknown }).code;
+  return typeof code === "number" && Number.isFinite(code) ? code : null;
+}
+
+const FATAL_CODES = new Set([190, 10, 368, 131031, 132000, 132001, 132005, 132007, 132012, 132015, 132016]);
+const RETRYABLE_CODES = new Set([4, 80007, 130429, 131048, 131056, 131000, 131016, 133004]);
+
+// Clasifica por estado HTTP y código de error de Meta (ver docs de códigos de error de la Cloud API).
+export function classifyFailure(status: number, body: unknown): FailureKind {
+  const code = errorCode(body);
+  if (status === 401 || status === 403) return "fatal";
+  if (code !== null) {
+    if (FATAL_CODES.has(code) || (code >= 200 && code <= 299)) return "fatal";
+    if (RETRYABLE_CODES.has(code)) return "retryable";
+    if (code === 131050) return "opted_out";
+  }
+  if (status === 429 || status >= 500) return "retryable";
+  return "permanent";
+}
+
 export function createWhatsAppSender(config: WhatsAppConfig): MessageSender {
   const fetchImpl = config.fetchImpl ?? fetch;
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -87,18 +120,10 @@ export function createWhatsAppSender(config: WhatsAppConfig): MessageSender {
         return { ok: true, providerMessageId: typeof first?.id === "string" ? first.id : null };
       }
 
-      return {
-        ok: false,
-        retryable: response.status === 429 || response.status >= 500,
-        error: describeFailure(response.status, parsed),
-      };
+      return failure(classifyFailure(response.status, parsed), describeFailure(response.status, parsed));
     } catch (error) {
       const timedOut = error instanceof Error && error.name === "AbortError";
-      return {
-        ok: false,
-        retryable: true,
-        error: timedOut ? "WhatsApp: tiempo agotado." : "WhatsApp: error de red.",
-      };
+      return failure("retryable", timedOut ? "WhatsApp: tiempo agotado." : "WhatsApp: error de red.");
     } finally {
       clearTimeout(timer);
     }
@@ -107,7 +132,7 @@ export function createWhatsAppSender(config: WhatsAppConfig): MessageSender {
   return {
     async sendTemplate({ to, templateName, languageCode, params }) {
       if (!/^\d{10}$/.test(to)) {
-        return { ok: false, retryable: false, error: "Número inválido." };
+        return failure("permanent", "Número inválido.");
       }
 
       return postMessage({
@@ -126,10 +151,10 @@ export function createWhatsAppSender(config: WhatsAppConfig): MessageSender {
 
     async sendText({ to, body }) {
       if (!/^\d{10}$/.test(to)) {
-        return { ok: false, retryable: false, error: "Número inválido." };
+        return failure("permanent", "Número inválido.");
       }
       if (typeof body !== "string" || !body.trim() || body.length > 1024) {
-        return { ok: false, retryable: false, error: "Texto inválido." };
+        return failure("permanent", "Texto inválido.");
       }
 
       return postMessage({

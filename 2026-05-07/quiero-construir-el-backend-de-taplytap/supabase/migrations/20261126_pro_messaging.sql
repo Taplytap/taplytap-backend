@@ -56,6 +56,8 @@ create table if not exists public.outbox_messages (
   attempts int not null default 0,
   dedupe_key text not null unique,
   scheduled_for timestamptz not null default now(),
+  -- Pasado este instante el mensaje ya no tiene sentido (cumpleaños de ayer, bienvenida de hace días): se omite.
+  expires_at timestamptz,
   claimed_at timestamptz,
   sent_at timestamptz,
   provider_message_id text,
@@ -159,7 +161,8 @@ create or replace function public.pro_enqueue_message(
   p_template_name text,
   p_template_params jsonb,
   p_dedupe_key text,
-  p_scheduled_for timestamptz
+  p_scheduled_for timestamptz,
+  p_expires_at timestamptz default null
 )
 returns boolean
 language plpgsql
@@ -176,11 +179,13 @@ begin
   end if;
 
   insert into public.outbox_messages as o (
-    business_id, contact_id, kind, campaign_id, template_name, template_params, dedupe_key, scheduled_for
+    business_id, contact_id, kind, campaign_id, template_name, template_params, dedupe_key, scheduled_for,
+    expires_at
   )
   select
     c.business_id, c.id, p_kind, p_campaign_id, p_template_name,
-    coalesce(p_template_params, '[]'::jsonb), p_dedupe_key, coalesce(p_scheduled_for, now())
+    coalesce(p_template_params, '[]'::jsonb), p_dedupe_key, coalesce(p_scheduled_for, now()),
+    p_expires_at
   from public.contacts c
   where c.id = p_contact_id
     and c.business_id = p_business_id
@@ -217,13 +222,24 @@ begin
 
   perform pg_advisory_xact_lock(hashtext('pro_claim_outbox'));
 
-  -- (a) Renglones atorados en sending más de 10 minutos vuelven a la cola. Conservan claimed_at
-  -- para que pro_mark_sent reconozca el envío tardío del primer trabajador.
+  -- (a) Renglones atorados en sending más de 10 minutos vuelven a la cola mientras tengan menos de
+  -- 3 intentos (conservan claimed_at para que pro_mark_sent reconozca el envío tardío del primer
+  -- trabajador); con 3 o más intentos pasan a failed con last_error 'stale'.
   update public.outbox_messages o
-  set status = 'queued'
+  set status = case when o.attempts < 3 then 'queued' else 'failed' end,
+      last_error = case when o.attempts < 3 then o.last_error else 'stale' end
   where o.id in (
     select s.id from public.outbox_messages s
     where s.status = 'sending' and s.claimed_at < p_now - interval '10 minutes'
+    for update skip locked
+  );
+
+  -- (a2) Lo que ya venció (cumpleaños de ayer, bienvenida de hace días) se omite: nunca se envía tarde.
+  update public.outbox_messages o
+  set status = 'skipped', skip_reason = 'expired'
+  where o.id in (
+    select e.id from public.outbox_messages e
+    where e.status = 'queued' and e.expires_at is not null and e.expires_at <= p_now
     for update skip locked
   );
 
@@ -274,7 +290,8 @@ begin
       and c.opt_in
       and c.opted_out_at is null
       and pro_plan_cap(b.plan) > 0
-    order by o.scheduled_for, o.created_at, o.id
+    order by case o.kind when 'welcome' then 0 when 'birthday' then 1 when 'inactive' then 2 else 3 end,
+             o.scheduled_for, o.created_at, o.id
     for update of o skip locked
   loop
     if not v_remaining ? r.business_id::text then
@@ -408,7 +425,7 @@ $$;
 -- y el renglón estaba en sending, lo marca skipped con la razón y no devuelve nada. Razones, en
 -- orden de prioridad: opted_out (sin consentimiento o dado de baja), no_plan (sin plan), disabled
 -- (el plan actual ya no permite ese tipo, el dueño apagó el ajuste de ese tipo o no tiene ajustes,
--- o la campaña se canceló). Cualquier otro estado del renglón: sin filas y sin cambios.
+-- o la campaña se canceló) y expired (el mensaje ya venció). Cualquier otro estado del renglón: sin filas y sin cambios.
 create or replace function public.pro_begin_send(p_id uuid, p_now timestamptz)
 returns table (whatsapp text)
 language plpgsql
@@ -424,12 +441,13 @@ declare
   v_business_id uuid;
   v_opt_in boolean;
   v_opted_out_at timestamptz;
+  v_expires_at timestamptz;
   v_whatsapp text;
   v_plan text;
   v_reason text;
 begin
-  select o.status, o.kind, o.campaign_id, o.contact_id, o.business_id
-  into v_status, v_kind, v_campaign_id, v_contact_id, v_business_id
+  select o.status, o.kind, o.campaign_id, o.contact_id, o.business_id, o.expires_at
+  into v_status, v_kind, v_campaign_id, v_contact_id, v_business_id, v_expires_at
   from public.outbox_messages o
   where o.id = p_id
   for update;
@@ -467,6 +485,8 @@ begin
     select 1 from public.campaigns cp where cp.id = v_campaign_id and cp.status = 'cancelled'
   ) then
     v_reason := 'disabled';
+  elsif v_expires_at is not null and v_expires_at <= p_now then
+    v_reason := 'expired';
   end if;
 
   if v_reason is not null then
@@ -497,9 +517,26 @@ begin
 end;
 $$;
 
+-- Omite un renglón tomado (solo desde sending), por ejemplo cuando el proveedor avisa que el cliente
+-- dejó de recibir mensajes comerciales. Devuelve si cambió algo.
+create or replace function public.pro_skip_claimed(p_id uuid, p_reason text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+#variable_conflict use_column
+begin
+  update public.outbox_messages o
+  set status = 'skipped', skip_reason = p_reason, claimed_at = null
+  where o.id = p_id and o.status = 'sending';
+  return found;
+end;
+$$;
+
 revoke all on function public.pro_plan_cap(text) from public, anon, authenticated;
 revoke all on function public.pro_plan_allows(text, text) from public, anon, authenticated;
-revoke all on function public.pro_enqueue_message(uuid, uuid, text, uuid, text, jsonb, text, timestamptz) from public, anon, authenticated;
+revoke all on function public.pro_enqueue_message(uuid, uuid, text, uuid, text, jsonb, text, timestamptz, timestamptz) from public, anon, authenticated;
 revoke all on function public.pro_claim_outbox(int, int, timestamptz) from public, anon, authenticated;
 revoke all on function public.pro_mark_sent(uuid, text, timestamptz) from public, anon, authenticated;
 revoke all on function public.pro_mark_failed(uuid, text, boolean, timestamptz) from public, anon, authenticated;
@@ -510,8 +547,10 @@ grant execute on function public.pro_plan_cap(text) to service_role;
 grant execute on function public.pro_plan_allows(text, text) to service_role;
 grant execute on function public.pro_begin_send(uuid, timestamptz) to service_role;
 grant execute on function public.pro_release_claim(uuid) to service_role;
-grant execute on function public.pro_enqueue_message(uuid, uuid, text, uuid, text, jsonb, text, timestamptz) to service_role;
+grant execute on function public.pro_enqueue_message(uuid, uuid, text, uuid, text, jsonb, text, timestamptz, timestamptz) to service_role;
 grant execute on function public.pro_claim_outbox(int, int, timestamptz) to service_role;
 grant execute on function public.pro_mark_sent(uuid, text, timestamptz) to service_role;
 grant execute on function public.pro_mark_failed(uuid, text, boolean, timestamptz) to service_role;
 grant execute on function public.pro_opt_out(uuid, text, timestamptz) to service_role;
+revoke all on function public.pro_skip_claimed(uuid, text) from public, anon, authenticated;
+grant execute on function public.pro_skip_claimed(uuid, text) to service_role;
