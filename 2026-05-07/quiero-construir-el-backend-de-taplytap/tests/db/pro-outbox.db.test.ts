@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { drainOutbox } from "@/lib/pro/outbox";
+import type { MessageSender, SendResult } from "@/lib/pro/sender";
+import type { Database } from "@/lib/types";
+import { createUser, randomId, randomWhatsapp, serviceClient } from "./helpers";
+
+const db = serviceClient();
+const typed = db as unknown as SupabaseClient<Database>;
+const userIds: string[] = [];
+
+// La cola es global. Estas pruebas viven en una fecha futura lejana (marzo 2030) para que sus
+// renglones nunca estén vencidos para las pruebas de pro-messaging (que reclaman en 2026).
+// Al revés no hay aislamiento posible: correr test:db con --test-concurrency=1 (ver reporte).
+const NOW = new Date("2030-03-10T18:00:00Z");
+
+afterEach(async () => {
+  while (userIds.length > 0) {
+    const id = userIds.pop();
+    if (id) await db.auth.admin.deleteUser(id);
+  }
+});
+
+type SendInput = Parameters<MessageSender["sendTemplate"]>[0];
+type Recorder = MessageSender & { calls: SendInput[] };
+
+function recorder(behave: (input: SendInput, index: number) => SendResult | Promise<SendResult>): Recorder {
+  const calls: SendInput[] = [];
+  return {
+    calls,
+    async sendTemplate(input) {
+      calls.push(input);
+      return behave(input, calls.length - 1);
+    },
+  };
+}
+
+const okSender = () => recorder(() => ({ ok: true, providerMessageId: randomId("wamid.") }));
+
+async function newBusiness(): Promise<string> {
+  const ownerId = await createUser(db);
+  userIds.push(ownerId);
+  const { data, error } = await db
+    .from("businesses")
+    .insert({ owner_user_id: ownerId, name: "Negocio de Prueba", plan: "pro" })
+    .select("id")
+    .single();
+  assert.equal(error, null, error?.message);
+  return data?.id as string;
+}
+
+type Queued = { contactId: string; whatsapp: string; key: string; outboxId: string };
+
+async function queueOne(businessId: string, whatsapp: string = randomWhatsapp()): Promise<Queued> {
+  const { data: contact, error } = await db
+    .from("contacts")
+    .insert({ business_id: businessId, name: "Ana Prueba", whatsapp, opt_in: true })
+    .select("id")
+    .single();
+  assert.equal(error, null, error?.message);
+  const key = randomId("k");
+  const { error: rpcError } = await db.rpc("pro_enqueue_message", {
+    p_business_id: businessId,
+    p_contact_id: contact?.id,
+    p_kind: "welcome",
+    p_campaign_id: null,
+    p_template_name: "taplytap_bienvenida",
+    p_template_params: ["Ana", "Negocio de Prueba"],
+    p_dedupe_key: key,
+    p_scheduled_for: new Date(NOW.getTime() - 60_000).toISOString(),
+  });
+  assert.equal(rpcError, null, rpcError?.message);
+  const row = await outboxByKey(key);
+  return { contactId: contact?.id as string, whatsapp, key, outboxId: row.id };
+}
+
+type Row = { id: string; status: string; attempts: number; last_error: string | null; provider_message_id: string | null; sent_at: string | null };
+
+async function outboxByKey(key: string): Promise<Row> {
+  const { data, error } = await db.from("outbox_messages").select("*").eq("dedupe_key", key).single();
+  assert.equal(error, null, error?.message);
+  return data as Row;
+}
+
+async function usageSum(businessId: string): Promise<number> {
+  const { data } = await db.from("message_usage").select("sent").eq("business_id", businessId);
+  return (data ?? []).reduce((sum, row) => sum + (row.sent as number), 0);
+}
+
+const opts = () => ({ limit: 50, dailyCap: 1000, now: NOW });
+
+describe("drainOutbox", () => {
+  it("envía, marca enviado, guarda el id del proveedor y suma el uso", async () => {
+    const business = await newBusiness();
+    const item = await queueOne(business);
+    const sender = okSender();
+
+    const summary = await drainOutbox(typed, sender, opts());
+
+    assert.deepEqual(summary, { claimed: 1, sent: 1, failed: 0, retried: 0 });
+    assert.equal(sender.calls.length, 1);
+    assert.deepEqual(sender.calls[0], {
+      to: item.whatsapp,
+      templateName: "taplytap_bienvenida",
+      languageCode: "es_MX",
+      params: ["Ana", "Negocio de Prueba"],
+    });
+    const row = await outboxByKey(item.key);
+    assert.equal(row.status, "sent");
+    assert.equal(row.attempts, 1);
+    assert.ok(row.provider_message_id?.startsWith("wamid."));
+    assert.ok(row.sent_at);
+    assert.equal(await usageSum(business), 1);
+  });
+
+  it("un fallo reintentable vuelve a la cola y no cuenta uso", async () => {
+    const business = await newBusiness();
+    const item = await queueOne(business);
+    const sender = recorder(() => ({ ok: false, retryable: true, error: "WhatsApp 503" }));
+
+    const summary = await drainOutbox(typed, sender, opts());
+
+    assert.deepEqual(summary, { claimed: 1, sent: 0, failed: 0, retried: 1 });
+    const row = await outboxByKey(item.key);
+    assert.equal(row.status, "queued");
+    assert.equal(row.last_error, "WhatsApp 503");
+    assert.equal(await usageSum(business), 0);
+  });
+
+  it("un fallo definitivo queda en failed sin uso", async () => {
+    const business = await newBusiness();
+    const item = await queueOne(business);
+    const sender = recorder(() => ({ ok: false, retryable: false, error: "WhatsApp 400 (code 131026)" }));
+
+    const summary = await drainOutbox(typed, sender, opts());
+
+    assert.deepEqual(summary, { claimed: 1, sent: 0, failed: 1, retried: 0 });
+    const row = await outboxByKey(item.key);
+    assert.equal(row.status, "failed");
+    assert.equal(row.last_error, "WhatsApp 400 (code 131026)");
+    assert.equal(await usageSum(business), 0);
+  });
+
+  it("un proveedor que lanza error no detiene a los demás", async () => {
+    const business = await newBusiness();
+    const items = [await queueOne(business), await queueOne(business), await queueOne(business)];
+    const explodeFor = items[1].whatsapp;
+    const sender = recorder((input) => {
+      if (input.to === explodeFor) throw new Error(`boom ${input.to}`);
+      return { ok: true, providerMessageId: randomId("wamid.") };
+    });
+
+    const summary = await drainOutbox(typed, sender, opts());
+
+    assert.deepEqual(summary, { claimed: 3, sent: 2, failed: 0, retried: 1 });
+    assert.equal(sender.calls.length, 3);
+    const thrown = await outboxByKey(items[1].key);
+    assert.equal(thrown.status, "queued");
+    assert.equal(thrown.last_error, "Error inesperado del proveedor.");
+    assert.equal((await outboxByKey(items[0].key)).status, "sent");
+    assert.equal((await outboxByKey(items[2].key)).status, "sent");
+  });
+
+  it("dos drainOutbox en paralelo envían una sola vez cada dedupe_key", async () => {
+    const business = await newBusiness();
+    const items: Queued[] = [];
+    for (let i = 0; i < 6; i += 1) items.push(await queueOne(business));
+    const byWhatsapp = new Map(items.map((item) => [item.whatsapp, item.key]));
+    const sentPerKey = new Map<string, number>();
+    const make = () =>
+      recorder((input) => {
+        const key = byWhatsapp.get(input.to);
+        assert.ok(key);
+        sentPerKey.set(key, (sentPerKey.get(key) ?? 0) + 1);
+        return { ok: true, providerMessageId: randomId("wamid.") };
+      });
+
+    const [a, b] = await Promise.all([drainOutbox(typed, make(), opts()), drainOutbox(typed, make(), opts())]);
+
+    assert.equal(a.claimed + b.claimed, 6);
+    assert.equal(a.sent + b.sent, 6);
+    for (const item of items) assert.equal(sentPerKey.get(item.key), 1, item.key);
+    assert.equal(await usageSum(business), 6);
+  });
+
+  it("con dailyCap 2 y cuatro destinatarios distintos solo se envían dos", async () => {
+    const business = await newBusiness();
+    const items: Queued[] = [];
+    for (let i = 0; i < 4; i += 1) items.push(await queueOne(business));
+    const sender = okSender();
+
+    const summary = await drainOutbox(typed, sender, { limit: 50, dailyCap: 2, now: NOW });
+
+    assert.deepEqual(summary, { claimed: 2, sent: 2, failed: 0, retried: 0 });
+    assert.equal(sender.calls.length, 2);
+    const statuses = await Promise.all(items.map(async (item) => (await outboxByKey(item.key)).status));
+    assert.equal(statuses.filter((s) => s === "sent").length, 2);
+    assert.equal(statuses.filter((s) => s === "queued").length, 2);
+  });
+
+  it("sin nada en la cola devuelve ceros y no llama al proveedor", async () => {
+    const sender = okSender();
+    const summary = await drainOutbox(typed, sender, { limit: 50, dailyCap: 1000, now: new Date("2029-01-01T00:00:00Z") });
+    assert.deepEqual(summary, { claimed: 0, sent: 0, failed: 0, retried: 0 });
+    assert.equal(sender.calls.length, 0);
+  });
+});
