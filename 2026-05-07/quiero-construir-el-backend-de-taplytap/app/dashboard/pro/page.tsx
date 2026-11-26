@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ClientsEntryCard } from "@/components/pro/owner/ClientsEntryCard";
+import { MessagesEntryCard } from "@/components/pro/owner/messages/MessagesEntryCard";
 import { OwnerPanel } from "@/components/pro/owner/OwnerPanel";
 import type { OwnerBenefit, OwnerBusiness, OwnerPlate } from "@/components/pro/owner/types";
 import { contactTotal } from "@/lib/pro/contacts-server";
@@ -68,8 +69,9 @@ export default async function OwnerProPage() {
       </header>
       <div className="mt-8 lg:mt-12">
         <OwnerPanel plates={plates} benefits={benefits} business={ownerBusiness} />
-        <div className="mt-12 lg:mt-14">
+        <div className="mt-12 grid gap-5 lg:mt-14 lg:grid-cols-2">
           <ClientsEntryCard total={clientsTotal} />
+          <MessagesEntryCard />
         </div>
       </div>
     </main>

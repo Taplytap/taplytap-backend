@@ -50,7 +50,10 @@ async function ensureOwner(): Promise<string> {
 async function ensureBusiness(ownerId: string): Promise<string> {
   const { data, error } = await db
     .from("businesses")
-    .upsert({ owner_user_id: ownerId, name: "Café Roma", giro: "restaurante", google_review_url: REVIEW_URL }, { onConflict: "owner_user_id" })
+    .upsert(
+      { owner_user_id: ownerId, name: "Café Roma", giro: "restaurante", google_review_url: REVIEW_URL, plan: "intermedio" },
+      { onConflict: "owner_user_id" },
+    )
     .select("id")
     .single();
   if (error || !data) fail("businesses", error?.message);
@@ -117,6 +120,28 @@ async function ensureContacts(businessId: string) {
   }
 }
 
+// Mensajes: solo el de cumpleaños encendido y una campaña ya enviada el mes pasado (no gasta el
+// cupo de este mes). Borra las campañas del negocio y la vuelve a crear.
+async function ensureMessages(businessId: string) {
+  const { error: settingsError } = await db
+    .from("message_settings")
+    .upsert({ business_id: businessId, welcome_on: false, birthday_on: true, inactive_on: false }, { onConflict: "business_id" });
+  if (settingsError) fail("message_settings", settingsError.message);
+  const { error: deleteError } = await db.from("campaigns").delete().eq("business_id", businessId);
+  if (deleteError) fail("campaigns (limpiar)", deleteError.message);
+  const sentAt = new Date(Date.now() - 40 * DAY_MS).toISOString();
+  const { error } = await db.from("campaigns").insert({
+    business_id: businessId,
+    segment: "todos",
+    text: "Este fin de semana, postre gratis con tu café.",
+    status: "sent",
+    scheduled_for: sentAt,
+    created_at: sentAt,
+    recipients_count: 48,
+  });
+  if (error) fail("campaigns", error.message);
+}
+
 async function ensurePlate(code: string, fields: Record<string, unknown>) {
   const { error } = await db.from("qr_codes").upsert({ code, status: "active", ...fields }, { onConflict: "code" });
   if (error) fail(`qr_codes ${code}`, error.message);
@@ -127,6 +152,7 @@ async function main() {
   const businessId = await ensureBusiness(ownerId);
   await ensureBenefits(businessId);
   await ensureContacts(businessId);
+  await ensureMessages(businessId);
   await ensurePlate("demo1234", {
     owner_user_id: ownerId,
     business_name: "Café Roma",

@@ -15,6 +15,9 @@ esac
 PORT="${1:-3110}"
 export NEXT_DIST_DIR=.next-local
 export PRO_CAPTURE_ENABLED=true
+# Mensajes solo en bitácora (nunca se llama a WhatsApp) y secreto de los trabajos, ambos solo locales.
+export PRO_MESSAGING_MODE=log
+export CRON_SECRET=secreto-local-de-pruebas
 export NEXT_PUBLIC_SITE_URL="http://localhost:${PORT}"
 export NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_TEST_URL"
 export NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_TEST_ANON_KEY"
