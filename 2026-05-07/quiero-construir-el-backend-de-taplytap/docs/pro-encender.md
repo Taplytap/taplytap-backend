@@ -56,6 +56,60 @@ Inicia sesión en http://localhost:3110/login.
 
 Prueba sugerida a 375 px de ancho (modo teléfono del navegador): enciende la placa, tócala como cliente, regístrate, mira tus beneficios, vuelve a abrir la placa, revisa que aparezcas en la base de clientes, exporta y apaga la placa.
 
+## Mensajes
+
+**Qué hace.** Pro envía mensajes de WhatsApp a los clientes que dieron su permiso:
+- Bienvenida al registrarse, felicitación de cumpleaños y aviso a quien lleva tiempo sin venir (los activa o apaga el dueño).
+- Campañas que el dueño escribe y programa desde `/dashboard/pro/mensajes`.
+- Cada mensaje trae "Responde BAJA" y quien lo hace deja de recibir todo.
+- El plan de cada negocio (Básico, Intermedio, Pro) fija qué mensajes puede enviar y cuántos al mes.
+
+> **Aviso: NO se envía nada de verdad hasta que exista una cuenta de WhatsApp Business.**
+> `PRO_MESSAGING_MODE` está apagada por defecto. El modo `log` solo simula: escribe en la bitácora y marca como enviado, sin llamar a WhatsApp. El código nunca se ha probado contra la API real de WhatsApp.
+
+### Probarlo en tu computadora
+
+1. Corre `npm run db:reset && npm run seed:local` y luego `npm run dev:local` (ya activa el modo `log`). El sembrado crea al dueño `dueno@prueba.local` con plan Intermedio y al administrador `admin@prueba.local` (misma contraseña de prueba).
+2. Entra como dueño en http://localhost:3110/login y abre http://localhost:3110/dashboard/pro/mensajes. Activa un aviso o crea una campaña.
+3. Corre el trabajo que envía lo pendiente, con el secreto local:
+
+```bash
+curl -X POST http://localhost:3110/api/jobs/pro-messages -H "Authorization: Bearer secreto-local-de-pruebas"
+```
+
+4. Recarga la pantalla de mensajes: verás lo enviado y el uso del mes.
+
+### Asignar un plan a un negocio
+
+Entra como administrador (`admin@prueba.local` en local) y abre `/admin/pro`: ahí eliges el plan de cada negocio (`Sin plan`, `Básico`, `Intermedio` o `Pro`) y se guarda al instante. Quitar el plan detiene los envíos y no borra nada. Esta pantalla funciona aunque `PRO_CAPTURE_ENABLED` esté apagada.
+
+### Para enviar de verdad
+
+Todo esto requiere la aprobación de Isaac. En orden:
+
+- [ ] Crear la cuenta de WhatsApp Business (Meta) y un número nuevo, que no se use en WhatsApp normal.
+- [ ] Registrar en Meta y lograr que aprueben las cuatro plantillas, con el texto EXACTO, idioma `es_MX` y categoría marketing (`{{1}}`, `{{2}}`… son los espacios que llena el sistema):
+   - `taplytap_bienvenida`: Hola {{1}}, gracias por registrarte en {{2}}. Guarda este número: por aquí te avisaremos de tus beneficios. Responde BAJA para no recibir más.
+   - `taplytap_cumpleanos`: ¡Feliz cumpleaños, {{1}}! En {{2}} tenemos un detalle para ti. Pasa a visitarnos. Responde BAJA para no recibir más.
+   - `taplytap_te_extranamos`: Hola {{1}}, hace tiempo que no te vemos en {{2}}. Pasa esta semana, te esperamos. Responde BAJA para no recibir más.
+   - `taplytap_aviso`: Hola {{1}}, {{2}} te avisa: {{3}} Responde BAJA para no recibir más.
+- [ ] Poner las variables de entorno en el hosting:
+   - `PRO_MESSAGING_MODE`: `whatsapp` para enviar de verdad (vacío = apagado; `log` solo simula y no funciona en producción).
+   - `PRO_DAILY_RECIPIENT_CAP`: tope de personas distintas por 24 horas (vacío = 250).
+   - `CRON_SECRET`: contraseña larga que el programador del trabajo manda en `Authorization: Bearer ...`.
+   - `WHATSAPP_CLOUD_PHONE_NUMBER_ID`: el ID del número, que da Meta.
+   - `WHATSAPP_CLOUD_ACCESS_TOKEN`: el token de acceso permanente de Meta.
+   - `WHATSAPP_CLOUD_API_VERSION`: versión de la API de Meta (vacío = `v21.0`).
+   - `WHATSAPP_APP_SECRET`: el secreto de la app de Meta; con él se comprueba la firma de cada aviso entrante.
+   - `WHATSAPP_WEBHOOK_VERIFY_TOKEN`: una palabra que tú eliges; Meta la pide al registrar el webhook.
+- [ ] En Meta, configurar el webhook con la URL `https://taplytap.io/api/webhooks/whatsapp` y ese mismo token de verificación.
+- [ ] Programar el trabajo `/api/jobs/pro-messages` (método POST, con el secreto) cada 15 minutos. Ojo: el plan gratuito de Vercel solo permite una ejecución al día; hace falta un plan de pago o un programador externo.
+- [ ] Aplicar las dos migraciones nuevas, en este orden y después de las anteriores: `supabase/migrations/20261126_pro_messaging.sql` y `supabase/migrations/20261126b_pro_webhook.sql`.
+
+**Límites, con honestidad:**
+- Una cuenta de WhatsApp Business sin verificar solo puede escribir a 250 personas distintas cada 24 horas.
+- El código nunca se ha ejecutado contra la API real de WhatsApp: el primer envío real debe hacerse con pocos números de prueba.
+
 ## Correr las pruebas
 
 Pruebas rápidas, sin base de datos:
@@ -70,7 +124,7 @@ Pruebas contra la base local (necesitan `npm run db:start`):
 npm run test:db
 ```
 
-Pruebas de la ruta de escaneo por HTTP (necesitan la base y `npm run dev:local` corriendo):
+Pruebas por HTTP (escaneo y mensajes; necesitan la base y `npm run dev:local` corriendo):
 
 ```bash
 npm run test:http
