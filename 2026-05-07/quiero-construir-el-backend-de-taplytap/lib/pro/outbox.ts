@@ -13,9 +13,14 @@ export type DrainSummary = {
   retried: number;
   skipped: number;
   released: number;
+  errored: number;
 };
 
 const DEFAULT_BUDGET_MS = 40_000;
+// Esperas entre intentos de pro_mark_sent (3 intentos en total): el envío ya ocurrió, no se debe perder el registro.
+const MARK_SENT_RETRY_DELAYS_MS = [100, 300];
+
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function paramsOf(value: unknown): string[] {
   return Array.isArray(value) ? value.map((item) => String(item)) : [];
@@ -24,9 +29,17 @@ function paramsOf(value: unknown): string[] {
 export async function drainOutbox(
   db: Db,
   sender: MessageSender,
-  opts: { limit: number; dailyCap: number; now: Date; budgetMs?: number; clock?: () => number },
+  opts: {
+    limit: number;
+    dailyCap: number;
+    now: Date;
+    budgetMs?: number;
+    clock?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+  },
 ): Promise<DrainSummary> {
-  const summary: DrainSummary = { claimed: 0, sent: 0, failed: 0, retried: 0, skipped: 0, released: 0 };
+  const summary: DrainSummary = { claimed: 0, sent: 0, failed: 0, retried: 0, skipped: 0, released: 0, errored: 0 };
+  const sleep = opts.sleep ?? realSleep;
   const clock = opts.clock ?? Date.now;
   const budgetMs = opts.budgetMs ?? DEFAULT_BUDGET_MS;
   const startedAt = clock();
@@ -42,6 +55,26 @@ export async function drainOutbox(
   const rows = claimed ?? [];
   summary.claimed = rows.length;
   if (rows.length === 0) return summary;
+
+  // Conteos de fallos de base: se registra una sola línea por corrida y nunca datos personales.
+  let beginErrors = 0;
+  let markSentErrors = 0;
+  let senderThrows = 0;
+  let lastThrowName = "";
+
+  const markSent = async (id: string, providerMessageId: string | null): Promise<boolean | null> => {
+    for (let attempt = 0; attempt <= MARK_SENT_RETRY_DELAYS_MS.length; attempt += 1) {
+      const { data, error } = await db.rpc("pro_mark_sent", {
+        p_id: id,
+        p_provider_message_id: providerMessageId,
+        p_now: new Date().toISOString(),
+      });
+      if (!error) return data === true;
+      const delay = MARK_SENT_RETRY_DELAYS_MS[attempt];
+      if (delay !== undefined) await sleep(delay);
+    }
+    return null;
+  };
 
   const markFailed = async (id: string, error: string, retry: boolean) => {
     const { data, error: markError } = await db.rpc("pro_mark_failed", {
@@ -77,8 +110,11 @@ export async function drainOutbox(
       p_now: new Date().toISOString(),
     });
     if (beginError) {
-      // El renglón se queda en sending y vuelve a la cola solo a los 10 minutos.
-      logServerError("drainOutbox pro_begin_send", beginError);
+      // Un fallo de base nunca convierte un mensaje válido en fallo definitivo: se libera para la próxima corrida.
+      beginErrors += 1;
+      summary.errored += 1;
+      const { error: releaseError } = await db.rpc("pro_release_claim", { p_id: row.id });
+      if (releaseError) logServerError("drainOutbox pro_release_claim", releaseError);
       continue;
     }
     const whatsapp = begin?.[0]?.whatsapp;
@@ -95,22 +131,28 @@ export async function drainOutbox(
         languageCode: TEMPLATE_LANGUAGE,
         params: paramsOf(row.template_params),
       });
-    } catch {
+    } catch (error) {
+      senderThrows += 1;
+      lastThrowName = error instanceof Error ? error.name : typeof error;
       result = { ok: false, retryable: true, error: "Error inesperado del proveedor." };
     }
 
     if (result.ok) {
-      const { data, error: markError } = await db.rpc("pro_mark_sent", {
-        p_id: row.id,
-        p_provider_message_id: result.providerMessageId,
-        p_now: new Date().toISOString(),
-      });
-      if (markError) logServerError("drainOutbox pro_mark_sent", markError);
-      else if (data === true) summary.sent += 1;
+      const marked = await markSent(row.id, result.providerMessageId);
+      if (marked === null) {
+        markSentErrors += 1;
+        summary.errored += 1;
+      } else if (marked) summary.sent += 1;
     } else {
       await markFailed(row.id, result.error, result.retryable);
     }
   }
+
+  if (beginErrors > 0) logServerError("drainOutbox pro_begin_send", new Error(`pro_begin_send falló en ${beginErrors} renglones`));
+  if (markSentErrors > 0) {
+    logServerError("drainOutbox pro_mark_sent", new Error(`pro_mark_sent falló tras 3 intentos en ${markSentErrors} renglones ya enviados`));
+  }
+  if (senderThrows > 0) logServerError("drainOutbox sender", new Error(`el proveedor lanzó ${senderThrows} errores (último: ${lastThrowName})`));
 
   return summary;
 }

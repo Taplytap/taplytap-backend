@@ -98,7 +98,7 @@ describe("drainOutbox", () => {
 
     const summary = await drainOutbox(typed, sender, opts());
 
-    assert.deepEqual(summary, { claimed: 1, sent: 1, failed: 0, retried: 0, skipped: 0, released: 0 });
+    assert.deepEqual(summary, { claimed: 1, sent: 1, failed: 0, retried: 0, skipped: 0, released: 0, errored: 0 });
     assert.equal(sender.calls.length, 1);
     assert.deepEqual(sender.calls[0], {
       to: item.whatsapp,
@@ -121,7 +121,7 @@ describe("drainOutbox", () => {
 
     const summary = await drainOutbox(typed, sender, opts());
 
-    assert.deepEqual(summary, { claimed: 1, sent: 0, failed: 0, retried: 1, skipped: 0, released: 0 });
+    assert.deepEqual(summary, { claimed: 1, sent: 0, failed: 0, retried: 1, skipped: 0, released: 0, errored: 0 });
     const row = await outboxByKey(item.key);
     assert.equal(row.status, "queued");
     assert.equal(row.last_error, "WhatsApp 503");
@@ -135,7 +135,7 @@ describe("drainOutbox", () => {
 
     const summary = await drainOutbox(typed, sender, opts());
 
-    assert.deepEqual(summary, { claimed: 1, sent: 0, failed: 1, retried: 0, skipped: 0, released: 0 });
+    assert.deepEqual(summary, { claimed: 1, sent: 0, failed: 1, retried: 0, skipped: 0, released: 0, errored: 0 });
     const row = await outboxByKey(item.key);
     assert.equal(row.status, "failed");
     assert.equal(row.last_error, "WhatsApp 400 (code 131026)");
@@ -153,7 +153,7 @@ describe("drainOutbox", () => {
 
     const summary = await drainOutbox(typed, sender, opts());
 
-    assert.deepEqual(summary, { claimed: 3, sent: 2, failed: 0, retried: 1, skipped: 0, released: 0 });
+    assert.deepEqual(summary, { claimed: 3, sent: 2, failed: 0, retried: 1, skipped: 0, released: 0, errored: 0 });
     assert.equal(sender.calls.length, 3);
     const thrown = await outboxByKey(items[1].key);
     assert.equal(thrown.status, "queued");
@@ -192,7 +192,7 @@ describe("drainOutbox", () => {
 
     const summary = await drainOutbox(typed, sender, { limit: 50, dailyCap: 2, now: NOW });
 
-    assert.deepEqual(summary, { claimed: 2, sent: 2, failed: 0, retried: 0, skipped: 0, released: 0 });
+    assert.deepEqual(summary, { claimed: 2, sent: 2, failed: 0, retried: 0, skipped: 0, released: 0, errored: 0 });
     assert.equal(sender.calls.length, 2);
     const statuses = await Promise.all(items.map(async (item) => (await outboxByKey(item.key)).status));
     assert.equal(statuses.filter((s) => s === "sent").length, 2);
@@ -202,7 +202,7 @@ describe("drainOutbox", () => {
   it("sin nada en la cola devuelve ceros y no llama al proveedor", async () => {
     const sender = okSender();
     const summary = await drainOutbox(typed, sender, { limit: 50, dailyCap: 1000, now: new Date("2029-01-01T00:00:00Z") });
-    assert.deepEqual(summary, { claimed: 0, sent: 0, failed: 0, retried: 0, skipped: 0, released: 0 });
+    assert.deepEqual(summary, { claimed: 0, sent: 0, failed: 0, retried: 0, skipped: 0, released: 0, errored: 0 });
     assert.equal(sender.calls.length, 0);
   });
 
@@ -219,7 +219,7 @@ describe("drainOutbox", () => {
 
     const summary = await drainOutbox(typed, sender, opts());
 
-    assert.deepEqual(summary, { claimed: 2, sent: 1, failed: 0, retried: 0, skipped: 1, released: 0 });
+    assert.deepEqual(summary, { claimed: 2, sent: 1, failed: 0, retried: 0, skipped: 1, released: 0, errored: 0 });
     assert.deepEqual(
       sender.calls.map((call) => call.to),
       [first.whatsapp],
@@ -240,7 +240,7 @@ describe("drainOutbox", () => {
 
     const summary = await drainOutbox(typed, sender, { ...opts(), budgetMs: 40_000, clock: () => clockMs });
 
-    assert.deepEqual(summary, { claimed: 3, sent: 1, failed: 0, retried: 0, skipped: 0, released: 2 });
+    assert.deepEqual(summary, { claimed: 3, sent: 1, failed: 0, retried: 0, skipped: 0, released: 2, errored: 0 });
     assert.equal(sender.calls.length, 1);
     assert.equal((await outboxByKey(items[0].key)).status, "sent");
     for (const item of items.slice(1)) {
@@ -252,7 +252,107 @@ describe("drainOutbox", () => {
     // Quedan listos para reclamarse de inmediato.
     const next = okSender();
     const again = await drainOutbox(typed, next, opts());
-    assert.deepEqual(again, { claimed: 2, sent: 2, failed: 0, retried: 0, skipped: 0, released: 0 });
+    assert.deepEqual(again, { claimed: 2, sent: 2, failed: 0, retried: 0, skipped: 0, released: 0, errored: 0 });
     assert.equal(await usageSum(business), 3);
+  });
+  // Envuelve el cliente para que una función RPC concreta falle (las primeras `times` llamadas).
+  function failing(name: string, times: number): { client: SupabaseClient<Database>; calls: () => number } {
+    let calls = 0;
+    const client = new Proxy(typed, {
+      get(target, prop, receiver) {
+        if (prop !== "rpc") return Reflect.get(target, prop, receiver);
+        return (fn: string, args: unknown) => {
+          if (fn !== name) return (target.rpc as (f: string, a: unknown) => unknown).call(target, fn, args);
+          calls += 1;
+          if (calls <= times) return Promise.resolve({ data: null, error: { message: "boom" }, count: null, status: 500, statusText: "" });
+          return (target.rpc as (f: string, a: unknown) => unknown).call(target, fn, args);
+        };
+      },
+    });
+    return { client, calls: () => calls };
+  }
+
+  it("si pro_begin_send falla por la base no envía ni marca failed: libera el renglón y cuenta errored", async () => {
+    const business = await newBusiness();
+    const item = await queueOne(business);
+    const sender = okSender();
+    const wrapped = failing("pro_begin_send", 99);
+
+    const summary = await drainOutbox(wrapped.client, sender, opts());
+
+    assert.deepEqual(summary, { claimed: 1, sent: 0, failed: 0, retried: 0, skipped: 0, released: 0, errored: 1 });
+    assert.equal(sender.calls.length, 0);
+    const row = await outboxByKey(item.key);
+    assert.equal(row.status, "queued");
+    assert.equal(row.attempts, 0);
+
+    // La siguiente corrida sí lo envía.
+    const again = await drainOutbox(typed, okSender(), opts());
+    assert.deepEqual(again, { claimed: 1, sent: 1, failed: 0, retried: 0, skipped: 0, released: 0, errored: 0 });
+  });
+
+  it("si pro_mark_sent falla dos veces y a la tercera funciona, cuenta enviado con esperas de 100 y 300 ms", async () => {
+    const business = await newBusiness();
+    const item = await queueOne(business);
+    const sender = okSender();
+    const wrapped = failing("pro_mark_sent", 2);
+    const sleeps: number[] = [];
+
+    const summary = await drainOutbox(wrapped.client, sender, {
+      ...opts(),
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+
+    assert.deepEqual(summary, { claimed: 1, sent: 1, failed: 0, retried: 0, skipped: 0, released: 0, errored: 0 });
+    assert.equal(sender.calls.length, 1);
+    assert.equal(wrapped.calls(), 3);
+    assert.deepEqual(sleeps, [100, 300]);
+    assert.equal((await outboxByKey(item.key)).status, "sent");
+    assert.equal(await usageSum(business), 1);
+  });
+
+  it("si pro_mark_sent falla las 3 veces cuenta errored (no enviado) y registra solo un conteo", async () => {
+    const business = await newBusiness();
+    const item = await queueOne(business);
+    const sender = okSender();
+    const wrapped = failing("pro_mark_sent", 99);
+    const logged: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void logged.push(JSON.stringify(args));
+    let summary;
+    try {
+      summary = await drainOutbox(wrapped.client, sender, { ...opts(), sleep: async () => {} });
+    } finally {
+      console.error = original;
+    }
+
+    assert.deepEqual(summary, { claimed: 1, sent: 0, failed: 0, retried: 0, skipped: 0, released: 0, errored: 1 });
+    assert.equal(sender.calls.length, 1);
+    assert.equal(wrapped.calls(), 3);
+    assert.ok(logged.length >= 1);
+    assert.ok(!logged.some((line) => line.includes(item.whatsapp) || line.includes("boom")));
+    // El renglón queda en sending: el SQL acepta un mark_sent tardío tras el requeue.
+    assert.equal((await outboxByKey(item.key)).status, "sending");
+  });
+
+  it("un proveedor que lanza error registra solo el nombre del error, nunca el mensaje", async () => {
+    const business = await newBusiness();
+    const item = await queueOne(business);
+    const sender = recorder((input) => {
+      throw new RangeError(`secreto ${input.to}`);
+    });
+    const logged: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void logged.push(JSON.stringify(args));
+    try {
+      await drainOutbox(typed, sender, opts());
+    } finally {
+      console.error = original;
+    }
+
+    assert.ok(logged.some((line) => line.includes("RangeError")));
+    assert.ok(!logged.some((line) => line.includes(item.whatsapp) || line.includes("secreto")));
   });
 });
