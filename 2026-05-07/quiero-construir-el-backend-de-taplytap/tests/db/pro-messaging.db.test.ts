@@ -1,0 +1,467 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import { getPlans } from "@/lib/pro/plans";
+import { anonClient, createUser, randomId, randomWhatsapp, serviceClient } from "./helpers";
+
+const db = serviceClient();
+const userIds: string[] = [];
+
+// Fecha fija para que las pruebas sean deterministas (15 nov 2026, 12:00 en Ciudad de México).
+const T0 = new Date("2026-11-15T18:00:00Z");
+const NOV = "2026-11-01";
+const at = (minutes: number): string => new Date(T0.getTime() + minutes * 60_000).toISOString();
+
+// Borrar usuarios borra en cascada negocios, contactos, campañas, cola y uso.
+afterEach(async () => {
+  while (userIds.length > 0) {
+    const id = userIds.pop();
+    if (id) await db.auth.admin.deleteUser(id);
+  }
+});
+
+type Row = {
+  id: string;
+  business_id: string;
+  contact_id: string;
+  status: string;
+  skip_reason: string | null;
+  attempts: number;
+  scheduled_for: string;
+  claimed_at: string | null;
+  sent_at: string | null;
+  last_error: string | null;
+};
+
+async function newBusiness(plan: string | null = "pro"): Promise<string> {
+  const ownerId = await createUser(db);
+  userIds.push(ownerId);
+  const { data, error } = await db
+    .from("businesses")
+    .insert({ owner_user_id: ownerId, name: "Negocio de Prueba", plan })
+    .select("id")
+    .single();
+  assert.equal(error, null, error?.message);
+  return data?.id as string;
+}
+
+async function newContact(
+  businessId: string,
+  extra: Record<string, unknown> = {},
+): Promise<{ id: string; whatsapp: string }> {
+  const whatsapp = (extra.whatsapp as string | undefined) ?? randomWhatsapp();
+  const { data, error } = await db
+    .from("contacts")
+    .insert({ business_id: businessId, name: "Ana Prueba", whatsapp, opt_in: true, ...extra })
+    .select("id, whatsapp")
+    .single();
+  assert.equal(error, null, error?.message);
+  return { id: data?.id as string, whatsapp: data?.whatsapp as string };
+}
+
+async function enqueue(
+  businessId: string,
+  contactId: string,
+  opts: { campaignId?: string | null; key?: string; scheduledFor?: string } = {},
+): Promise<boolean> {
+  const { data, error } = await db.rpc("pro_enqueue_message", {
+    p_business_id: businessId,
+    p_contact_id: contactId,
+    p_kind: opts.campaignId ? "campaign" : "welcome",
+    p_campaign_id: opts.campaignId ?? null,
+    p_template_name: "bienvenida",
+    p_template_params: ["Ana"],
+    p_dedupe_key: opts.key ?? randomId("k"),
+    p_scheduled_for: opts.scheduledFor ?? at(-5),
+  });
+  assert.equal(error, null, error?.message);
+  return data as boolean;
+}
+
+async function queueMany(businessId: string, count: number): Promise<{ id: string; whatsapp: string }[]> {
+  const contacts: { id: string; whatsapp: string }[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const contact = await newContact(businessId);
+    assert.equal(await enqueue(businessId, contact.id), true);
+    contacts.push(contact);
+  }
+  return contacts;
+}
+
+async function claim(limit: number, dailyCap: number, now: string = at(0)): Promise<Row[]> {
+  const { data, error } = await db.rpc("pro_claim_outbox", { p_limit: limit, p_daily_cap: dailyCap, p_now: now });
+  assert.equal(error, null, error?.message);
+  return (data ?? []) as Row[];
+}
+
+async function outboxFor(contactId: string): Promise<Row> {
+  const { data, error } = await db.from("outbox_messages").select("*").eq("contact_id", contactId).single();
+  assert.equal(error, null, error?.message);
+  return data as Row;
+}
+
+async function setUsage(businessId: string, sent: number): Promise<void> {
+  const { error } = await db.from("message_usage").upsert({ business_id: businessId, month: NOV, sent });
+  assert.equal(error, null, error?.message);
+}
+
+async function usageOf(businessId: string): Promise<number | null> {
+  const { data } = await db.from("message_usage").select("sent").eq("business_id", businessId).eq("month", NOV);
+  return data && data.length > 0 ? (data[0].sent as number) : null;
+}
+
+async function insertSent(businessId: string, contactId: string, sentAt: string): Promise<void> {
+  const { error } = await db.from("outbox_messages").insert({
+    business_id: businessId,
+    contact_id: contactId,
+    kind: "welcome",
+    template_name: "bienvenida",
+    status: "sent",
+    sent_at: sentAt,
+    scheduled_for: sentAt,
+    dedupe_key: randomId("k"),
+  });
+  assert.equal(error, null, error?.message);
+}
+
+describe("pro_enqueue_message", () => {
+  it("encola con consentimiento y repetir la dedupe_key no duplica", async () => {
+    const business = await newBusiness();
+    const contact = await newContact(business);
+    const key = randomId("k");
+    assert.equal(await enqueue(business, contact.id, { key }), true);
+    assert.equal(await enqueue(business, contact.id, { key }), false);
+    const { data } = await db.from("outbox_messages").select("id, status").eq("contact_id", contact.id);
+    assert.equal(data?.length, 1);
+    assert.equal(data?.[0].status, "queued");
+  });
+
+  it("sin opt_in o con baja no encola", async () => {
+    const business = await newBusiness();
+    const noConsent = await newContact(business, { opt_in: false });
+    const optedOut = await newContact(business, { opted_out_at: at(-60) });
+    assert.equal(await enqueue(business, noConsent.id), false);
+    assert.equal(await enqueue(business, optedOut.id), false);
+    const { data } = await db.from("outbox_messages").select("id").eq("business_id", business);
+    assert.equal(data?.length, 0);
+  });
+
+  it("contacto de otro negocio o campaña de otro negocio: no encola", async () => {
+    const mine = await newBusiness();
+    const other = await newBusiness();
+    const strangerContact = await newContact(other);
+    assert.equal(await enqueue(mine, strangerContact.id), false);
+
+    const ownContact = await newContact(mine);
+    const { data: campaign, error } = await db
+      .from("campaigns")
+      .insert({ business_id: other, segment: "todos", text: "Hola", status: "queued", scheduled_for: at(0) })
+      .select("id")
+      .single();
+    assert.equal(error, null, error?.message);
+    assert.equal(await enqueue(mine, ownContact.id, { campaignId: campaign?.id as string }), false);
+
+    const { data: mineCampaign } = await db
+      .from("campaigns")
+      .insert({ business_id: mine, segment: "todos", text: "Hola", status: "queued", scheduled_for: at(0) })
+      .select("id")
+      .single();
+    assert.equal(await enqueue(mine, ownContact.id, { campaignId: mineCampaign?.id as string }), true);
+  });
+});
+
+describe("pro_claim_outbox", () => {
+  it("tope diario: 5 destinatarios distintos con p_daily_cap = 3 salen 3", async () => {
+    const business = await newBusiness("pro");
+    await queueMany(business, 5);
+    const first = await claim(10, 3);
+    assert.equal(first.length, 3);
+    assert.ok(first.every((row) => row.status === "sending" && row.attempts === 1 && row.claimed_at !== null));
+    assert.equal((await claim(10, 3)).length, 0);
+  });
+
+  it("respeta p_limit y el orden scheduled_for, luego created_at", async () => {
+    const business = await newBusiness("pro");
+    const [a, b, c] = [await newContact(business), await newContact(business), await newContact(business)];
+    await enqueue(business, a.id, { scheduledFor: at(-10) });
+    await enqueue(business, b.id, { scheduledFor: at(-30) });
+    await enqueue(business, c.id, { scheduledFor: at(-20) });
+    const rows = await claim(2, 100);
+    assert.deepEqual(
+      rows.map((row) => row.contact_id),
+      [b.id, c.id],
+    );
+  });
+
+  it("no toma renglones programados para el futuro", async () => {
+    const business = await newBusiness("pro");
+    const contact = await newContact(business);
+    await enqueue(business, contact.id, { scheduledFor: at(30) });
+    assert.equal((await claim(10, 100)).length, 0);
+    assert.equal((await outboxFor(contact.id)).status, "queued");
+  });
+
+  it("un destinatario que ya recibió en 24 h no gasta cupo nuevo; uno de hace más de 24 h tampoco cuenta", async () => {
+    const business = await newBusiness("pro");
+    const a = await newContact(business);
+    const b = await newContact(business);
+    const c = await newContact(business);
+    const old = await newContact(business);
+    await insertSent(business, a.id, at(-60));
+    await insertSent(business, b.id, at(-120));
+    await insertSent(business, old.id, at(-25 * 60));
+    assert.equal(await enqueue(business, a.id, { key: randomId("k") }), true);
+    assert.equal(await enqueue(business, c.id), true);
+    const rows = await claim(10, 2);
+    assert.deepEqual(
+      rows.map((row) => row.contact_id),
+      [a.id],
+    );
+    // Con cupo para uno más (a y b ya cuentan; old no), c sale.
+    const more = await claim(10, 3);
+    assert.deepEqual(
+      more.map((row) => row.contact_id),
+      [c.id],
+    );
+  });
+
+  it("tope mensual por plan, contando lo que ya está en sending", async () => {
+    const business = await newBusiness("basico");
+    await setUsage(business, 99);
+    const contacts = await queueMany(business, 3);
+    const first = await claim(10, 100);
+    assert.equal(first.length, 1);
+    assert.equal((await claim(10, 100)).length, 0);
+    const queued = await Promise.all(contacts.map((contact) => outboxFor(contact.id)));
+    assert.equal(queued.filter((row) => row.status === "queued").length, 2);
+    assert.equal(queued.filter((row) => row.status === "skipped").length, 0);
+  });
+
+  it("negocio con el tope mensual alcanzado: skipped / plan_cap", async () => {
+    const business = await newBusiness("basico");
+    await setUsage(business, 100);
+    const [contact] = await queueMany(business, 1);
+    assert.equal((await claim(10, 100)).length, 0);
+    const row = await outboxFor(contact.id);
+    assert.equal(row.status, "skipped");
+    assert.equal(row.skip_reason, "plan_cap");
+  });
+
+  it("negocio sin plan: skipped / no_plan", async () => {
+    const business = await newBusiness(null);
+    const [contact] = await queueMany(business, 1);
+    assert.equal((await claim(10, 100)).length, 0);
+    const row = await outboxFor(contact.id);
+    assert.equal(row.status, "skipped");
+    assert.equal(row.skip_reason, "no_plan");
+  });
+
+  it("contacto que se dio de baja después de encolar: skipped / opted_out", async () => {
+    const business = await newBusiness("pro");
+    const [contact] = await queueMany(business, 1);
+    await db.from("contacts").update({ opted_out_at: at(-1) }).eq("id", contact.id);
+    assert.equal((await claim(10, 100)).length, 0);
+    const row = await outboxFor(contact.id);
+    assert.equal(row.status, "skipped");
+    assert.equal(row.skip_reason, "opted_out");
+  });
+
+  it("renglón atorado en sending vuelve a la cola a los 10 minutos", async () => {
+    const business = await newBusiness("pro");
+    const [contact] = await queueMany(business, 1);
+    assert.equal((await claim(10, 100, at(0))).length, 1);
+    assert.equal((await claim(10, 100, at(9))).length, 0);
+    assert.equal((await outboxFor(contact.id)).status, "sending");
+    const again = await claim(10, 100, at(11));
+    assert.equal(again.length, 1);
+    assert.equal(again[0].contact_id, contact.id);
+    assert.equal(again[0].attempts, 2);
+  });
+
+  it("dos claims en paralelo no entregan el mismo renglón ni pasan el tope diario", async () => {
+    const business = await newBusiness("pro");
+    await queueMany(business, 8);
+    const [one, two] = await Promise.all([claim(10, 5), claim(10, 5)]);
+    const ids = [...one, ...two].map((row) => row.id);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.equal(ids.length, 5);
+  });
+
+  it("dos claims en paralelo no pasan el tope mensual de un negocio", async () => {
+    const business = await newBusiness("basico");
+    await setUsage(business, 97);
+    await queueMany(business, 6);
+    const [one, two] = await Promise.all([claim(10, 100), claim(10, 100)]);
+    const ids = [...one, ...two].map((row) => row.id);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.equal(ids.length, 3);
+  });
+});
+
+describe("pro_mark_sent", () => {
+  it("pasa a sent y suma el uso una sola vez aunque se llame dos veces", async () => {
+    const business = await newBusiness("pro");
+    const [contact] = await queueMany(business, 1);
+    const [row] = await claim(10, 100);
+    const args = { p_id: row.id, p_provider_message_id: "wamid.PRUEBA", p_now: at(1) };
+    assert.equal((await db.rpc("pro_mark_sent", args)).data, true);
+    assert.equal((await db.rpc("pro_mark_sent", args)).data, false);
+    const sent = await outboxFor(contact.id);
+    assert.equal(sent.status, "sent");
+    assert.equal(new Date(sent.sent_at as string).toISOString(), at(1));
+    assert.equal(await usageOf(business), 1);
+  });
+
+  it("solo marca desde sending", async () => {
+    const business = await newBusiness("pro");
+    const [contact] = await queueMany(business, 1);
+    const queued = await outboxFor(contact.id);
+    const { data } = await db.rpc("pro_mark_sent", { p_id: queued.id, p_provider_message_id: "x", p_now: at(1) });
+    assert.equal(data, false);
+    assert.equal(await usageOf(business), null);
+  });
+
+  it("el mes se cuenta en hora de Ciudad de México", async () => {
+    const business = await newBusiness("pro");
+    await queueMany(business, 1);
+    const [row] = await claim(10, 100);
+    // 1 dic 03:00 UTC sigue siendo 30 nov en México.
+    const { data } = await db.rpc("pro_mark_sent", {
+      p_id: row.id,
+      p_provider_message_id: "x",
+      p_now: "2026-12-01T03:00:00Z",
+    });
+    assert.equal(data, true);
+    assert.equal(await usageOf(business), 1);
+  });
+});
+
+describe("pro_mark_failed", () => {
+  it("reintenta dos veces y a la tercera falla, sin tocar el uso", async () => {
+    const business = await newBusiness("pro");
+    const [contact] = await queueMany(business, 1);
+    const longError = "e".repeat(500);
+
+    let [row] = await claim(10, 100, at(0));
+    let res = await db.rpc("pro_mark_failed", { p_id: row.id, p_error: longError, p_retry: true, p_now: at(0) });
+    assert.equal(res.data, "queued");
+    let current = await outboxFor(contact.id);
+    assert.equal(new Date(current.scheduled_for).toISOString(), at(15));
+    assert.equal(current.last_error?.length, 300);
+    assert.equal((await claim(10, 100, at(14))).length, 0);
+
+    [row] = await claim(10, 100, at(15));
+    assert.equal(row.attempts, 2);
+    res = await db.rpc("pro_mark_failed", { p_id: row.id, p_error: "otra vez", p_retry: true, p_now: at(15) });
+    assert.equal(res.data, "queued");
+
+    [row] = await claim(10, 100, at(30));
+    assert.equal(row.attempts, 3);
+    res = await db.rpc("pro_mark_failed", { p_id: row.id, p_error: "ya no", p_retry: true, p_now: at(30) });
+    assert.equal(res.data, "failed");
+    current = await outboxFor(contact.id);
+    assert.equal(current.status, "failed");
+    assert.equal(current.last_error, "ya no");
+    assert.equal(await usageOf(business), null);
+  });
+
+  it("sin reintento falla de inmediato; fuera de sending devuelve nulo", async () => {
+    const business = await newBusiness("pro");
+    const [contact] = await queueMany(business, 1);
+    const queued = await outboxFor(contact.id);
+    const idle = await db.rpc("pro_mark_failed", { p_id: queued.id, p_error: "x", p_retry: true, p_now: at(0) });
+    assert.equal(idle.data, null);
+    const [row] = await claim(10, 100);
+    const res = await db.rpc("pro_mark_failed", { p_id: row.id, p_error: "x", p_retry: false, p_now: at(0) });
+    assert.equal(res.data, "failed");
+  });
+});
+
+describe("pro_opt_out", () => {
+  it("marca el contacto, detiene lo encolado y no cuenta dos veces", async () => {
+    const business = await newBusiness("pro");
+    const other = await newBusiness("pro");
+    const contact = await newContact(business);
+    const sameNumberElsewhere = await newContact(other, { whatsapp: contact.whatsapp });
+    assert.equal(await enqueue(business, contact.id), true);
+    assert.equal(await enqueue(other, sameNumberElsewhere.id), true);
+
+    const first = await db.rpc("pro_opt_out", { p_business_id: business, p_whatsapp: contact.whatsapp, p_now: at(0) });
+    assert.equal(first.data, 1);
+    const second = await db.rpc("pro_opt_out", { p_business_id: business, p_whatsapp: contact.whatsapp, p_now: at(1) });
+    assert.equal(second.data, 0);
+
+    const stopped = await outboxFor(contact.id);
+    assert.equal(stopped.status, "skipped");
+    assert.equal(stopped.skip_reason, "opted_out");
+    assert.equal((await outboxFor(sameNumberElsewhere.id)).status, "queued");
+    assert.equal(await enqueue(business, contact.id), false);
+    assert.equal((await claim(10, 100)).filter((row) => row.contact_id === contact.id).length, 0);
+  });
+
+  it("número desconocido: 0", async () => {
+    const business = await newBusiness("pro");
+    const res = await db.rpc("pro_opt_out", { p_business_id: business, p_whatsapp: "0000000000", p_now: at(0) });
+    assert.equal(res.data, 0);
+  });
+});
+
+describe("pro_plan_cap", () => {
+  it("coincide con monthlySendCap de lib/pro/plans.ts", async () => {
+    for (const plan of getPlans()) {
+      const { data, error } = await db.rpc("pro_plan_cap", { p_plan: plan.id });
+      assert.equal(error, null, error?.message);
+      assert.equal(data, plan.monthlySendCap, plan.id);
+    }
+    assert.equal((await db.rpc("pro_plan_cap", { p_plan: null })).data, 0);
+    assert.equal((await db.rpc("pro_plan_cap", { p_plan: "otro" })).data, 0);
+  });
+});
+
+describe("permisos", () => {
+  it("anon no lee ni escribe las tablas nuevas aunque existan filas", async () => {
+    const business = await newBusiness("pro");
+    await queueMany(business, 1);
+    await setUsage(business, 5);
+    await db.from("message_settings").insert({ business_id: business });
+    await db
+      .from("campaigns")
+      .insert({ business_id: business, segment: "todos", text: "Hola", status: "queued", scheduled_for: at(0) });
+
+    const anon = anonClient();
+    for (const table of ["message_settings", "campaigns", "outbox_messages", "message_usage"]) {
+      const res = await anon.from(table).select("*");
+      assert.ok(res.error !== null || (res.data ?? []).length === 0, `anon leyó ${table}`);
+    }
+    const insert = await anon.from("message_usage").insert({ business_id: business, month: "2026-10-01", sent: 1 });
+    assert.notEqual(insert.error, null);
+  });
+
+  it("anon no puede ejecutar ninguna función", async () => {
+    const anon = anonClient();
+    const zero = "00000000-0000-0000-0000-000000000000";
+    const calls: [string, Record<string, unknown>][] = [
+      ["pro_plan_cap", { p_plan: "pro" }],
+      [
+        "pro_enqueue_message",
+        {
+          p_business_id: zero,
+          p_contact_id: zero,
+          p_kind: "welcome",
+          p_campaign_id: null,
+          p_template_name: "x",
+          p_template_params: [],
+          p_dedupe_key: randomId("k"),
+          p_scheduled_for: at(0),
+        },
+      ],
+      ["pro_claim_outbox", { p_limit: 1, p_daily_cap: 1, p_now: at(0) }],
+      ["pro_mark_sent", { p_id: zero, p_provider_message_id: "x", p_now: at(0) }],
+      ["pro_mark_failed", { p_id: zero, p_error: "x", p_retry: false, p_now: at(0) }],
+      ["pro_opt_out", { p_business_id: zero, p_whatsapp: "0000000000", p_now: at(0) }],
+    ];
+    for (const [fn, args] of calls) {
+      const { error } = await anon.rpc(fn, args);
+      assert.notEqual(error, null, `anon ejecutó ${fn}`);
+    }
+  });
+});

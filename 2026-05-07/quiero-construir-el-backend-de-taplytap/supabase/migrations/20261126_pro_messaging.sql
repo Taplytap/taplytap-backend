@@ -1,0 +1,389 @@
+-- TaplyTap Pro: mensajes de WhatsApp (cola, topes y bajas).
+-- Tablas nuevas, columnas en businesses y contacts, y funciones que solo ejecuta el servidor
+-- con la llave de servicio. Ninguna tabla es legible por anon ni authenticated.
+
+alter table public.businesses
+  add column if not exists plan text,
+  add column if not exists plan_set_at timestamptz;
+
+do $$
+begin
+  alter table public.businesses
+    add constraint businesses_plan_check check (plan in ('basico', 'intermedio', 'pro'));
+exception
+  when duplicate_object then null;
+end $$;
+
+alter table public.contacts
+  add column if not exists opted_out_at timestamptz;
+
+create table if not exists public.message_settings (
+  business_id uuid primary key references public.businesses(id) on delete cascade,
+  welcome_on boolean not null default false,
+  birthday_on boolean not null default false,
+  inactive_on boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.campaigns (
+  id uuid primary key default gen_random_uuid(),
+  business_id uuid not null references public.businesses(id) on delete cascade,
+  segment text not null check (segment in ('todos', 'frecuentes', 'inactivos', 'cumple-mes')),
+  text text not null check (char_length(text) between 1 and 160),
+  status text not null check (status in ('scheduled', 'queued', 'sent', 'cancelled')),
+  scheduled_for timestamptz not null,
+  recipients_count int,
+  created_at timestamptz not null default now()
+);
+create index if not exists campaigns_business_created_idx on public.campaigns (business_id, created_at desc);
+
+create table if not exists public.outbox_messages (
+  id uuid primary key default gen_random_uuid(),
+  business_id uuid not null references public.businesses(id) on delete cascade,
+  contact_id uuid not null references public.contacts(id) on delete cascade,
+  kind text not null check (kind in ('welcome', 'birthday', 'inactive', 'campaign')),
+  campaign_id uuid references public.campaigns(id) on delete cascade,
+  template_name text not null,
+  template_params jsonb not null default '[]'::jsonb,
+  status text not null default 'queued'
+    check (status in ('queued', 'sending', 'sent', 'failed', 'skipped')),
+  skip_reason text,
+  attempts int not null default 0,
+  dedupe_key text not null unique,
+  scheduled_for timestamptz not null default now(),
+  claimed_at timestamptz,
+  sent_at timestamptz,
+  provider_message_id text,
+  last_error text,
+  created_at timestamptz not null default now()
+);
+create index if not exists outbox_messages_status_scheduled_idx
+  on public.outbox_messages (status, scheduled_for);
+create index if not exists outbox_messages_business_created_idx
+  on public.outbox_messages (business_id, created_at desc);
+
+create table if not exists public.message_usage (
+  business_id uuid not null references public.businesses(id) on delete cascade,
+  month date not null,
+  sent int not null default 0,
+  primary key (business_id, month)
+);
+
+drop trigger if exists set_message_settings_updated_at on public.message_settings;
+create trigger set_message_settings_updated_at
+before update on public.message_settings
+for each row
+execute function public.set_updated_at();
+
+alter table public.message_settings enable row level security;
+alter table public.campaigns enable row level security;
+alter table public.outbox_messages enable row level security;
+alter table public.message_usage enable row level security;
+
+drop policy if exists "Deny public message settings access" on public.message_settings;
+create policy "Deny public message settings access"
+on public.message_settings
+for all
+to anon, authenticated
+using (false)
+with check (false);
+
+drop policy if exists "Deny public campaigns access" on public.campaigns;
+create policy "Deny public campaigns access"
+on public.campaigns
+for all
+to anon, authenticated
+using (false)
+with check (false);
+
+drop policy if exists "Deny public outbox access" on public.outbox_messages;
+create policy "Deny public outbox access"
+on public.outbox_messages
+for all
+to anon, authenticated
+using (false)
+with check (false);
+
+drop policy if exists "Deny public message usage access" on public.message_usage;
+create policy "Deny public message usage access"
+on public.message_usage
+for all
+to anon, authenticated
+using (false)
+with check (false);
+
+-- Tope mensual de envíos por plan. Único lugar de SQL donde viven los números.
+create or replace function public.pro_plan_cap(p_plan text)
+returns int
+language sql
+immutable
+set search_path = public
+as $$
+  select case p_plan
+    when 'basico' then 100
+    when 'intermedio' then 400
+    when 'pro' then 1000
+    else 0
+  end;
+$$;
+
+-- Encola un mensaje. Solo si el contacto es del negocio, dio su consentimiento y no se dio de
+-- baja, y (si hay campaña) la campaña es del mismo negocio. Devuelve si insertó algo.
+create or replace function public.pro_enqueue_message(
+  p_business_id uuid,
+  p_contact_id uuid,
+  p_kind text,
+  p_campaign_id uuid,
+  p_template_name text,
+  p_template_params jsonb,
+  p_dedupe_key text,
+  p_scheduled_for timestamptz
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+#variable_conflict use_column
+begin
+  if p_campaign_id is not null and not exists (
+    select 1 from public.campaigns cp
+    where cp.id = p_campaign_id and cp.business_id = p_business_id
+  ) then
+    return false;
+  end if;
+
+  insert into public.outbox_messages as o (
+    business_id, contact_id, kind, campaign_id, template_name, template_params, dedupe_key, scheduled_for
+  )
+  select
+    c.business_id, c.id, p_kind, p_campaign_id, p_template_name,
+    coalesce(p_template_params, '[]'::jsonb), p_dedupe_key, coalesce(p_scheduled_for, now())
+  from public.contacts c
+  where c.id = p_contact_id
+    and c.business_id = p_business_id
+    and c.opt_in
+    and c.opted_out_at is null
+  on conflict (dedupe_key) do nothing;
+
+  return found;
+end;
+$$;
+
+-- Toma mensajes para enviar. Las dos llamadas simultáneas se serializan con un candado de
+-- transacción (la cuenta de topes es global) y cada renglón se toma con skip locked.
+create or replace function public.pro_claim_outbox(p_limit int, p_daily_cap int, p_now timestamptz)
+returns setof public.outbox_messages
+language plpgsql
+security definer
+set search_path = public
+as $$
+#variable_conflict use_column
+declare
+  v_month date := date_trunc('month', p_now at time zone 'America/Mexico_City')::date;
+  v_recipients text[];
+  v_remaining jsonb := '{}'::jsonb;
+  v_claimed int := 0;
+  v_left int;
+  r record;
+  v_row public.outbox_messages%rowtype;
+begin
+  if p_limit is null or p_limit <= 0 then
+    return;
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext('pro_claim_outbox'));
+
+  -- (a) Renglones atorados en sending más de 10 minutos vuelven a la cola.
+  update public.outbox_messages o
+  set status = 'queued', claimed_at = null
+  where o.id in (
+    select s.id from public.outbox_messages s
+    where s.status = 'sending' and s.claimed_at < p_now - interval '10 minutes'
+    for update skip locked
+  );
+
+  -- (b) Vencidos que ya no se pueden enviar: sin consentimiento, sin plan o sin cupo del mes.
+  update public.outbox_messages o
+  set status = 'skipped',
+      skip_reason = case
+        when c.opt_in is not true or c.opted_out_at is not null then 'opted_out'
+        when pro_plan_cap(b.plan) = 0 then 'no_plan'
+        else 'plan_cap'
+      end
+  from public.contacts c, public.businesses b
+  where c.id = o.contact_id
+    and b.id = o.business_id
+    and o.id in (
+      select q.id
+      from public.outbox_messages q
+      join public.contacts qc on qc.id = q.contact_id
+      join public.businesses qb on qb.id = q.business_id
+      left join public.message_usage u on u.business_id = q.business_id and u.month = v_month
+      where q.status = 'queued'
+        and q.scheduled_for <= p_now
+        and (
+          qc.opt_in is not true
+          or qc.opted_out_at is not null
+          or pro_plan_cap(qb.plan) = 0
+          or coalesce(u.sent, 0) >= pro_plan_cap(qb.plan)
+        )
+      for update of q skip locked
+    );
+
+  -- Destinatarios distintos que ya cuentan en las últimas 24 horas (enviados o en envío).
+  select coalesce(array_agg(distinct c.whatsapp), '{}'::text[])
+  into v_recipients
+  from public.outbox_messages o
+  join public.contacts c on c.id = o.contact_id
+  where (o.status = 'sent' and o.sent_at > p_now - interval '24 hours')
+     or o.status = 'sending';
+
+  -- (c) Toma los vencidos en orden, respetando tope diario, tope mensual y p_limit.
+  for r in
+    select o.id, o.business_id, c.whatsapp, pro_plan_cap(b.plan) as cap
+    from public.outbox_messages o
+    join public.contacts c on c.id = o.contact_id
+    join public.businesses b on b.id = o.business_id
+    where o.status = 'queued'
+      and o.scheduled_for <= p_now
+    order by o.scheduled_for, o.created_at, o.id
+    for update of o skip locked
+  loop
+    if not v_remaining ? r.business_id::text then
+      select r.cap
+             - coalesce((select u.sent from public.message_usage u
+                         where u.business_id = r.business_id and u.month = v_month), 0)
+             - (select count(*)::int from public.outbox_messages s
+                where s.business_id = r.business_id and s.status = 'sending')
+      into v_left;
+      v_remaining := v_remaining || jsonb_build_object(r.business_id::text, v_left);
+    end if;
+
+    if (v_remaining ->> r.business_id::text)::int <= 0 then
+      continue;
+    end if;
+
+    if not (r.whatsapp = any (v_recipients)) then
+      if coalesce(array_length(v_recipients, 1), 0) >= p_daily_cap then
+        continue;
+      end if;
+      v_recipients := v_recipients || r.whatsapp;
+    end if;
+
+    update public.outbox_messages o
+    set status = 'sending', claimed_at = p_now, attempts = o.attempts + 1
+    where o.id = r.id
+    returning o.* into v_row;
+
+    v_remaining := v_remaining || jsonb_build_object(
+      r.business_id::text, (v_remaining ->> r.business_id::text)::int - 1
+    );
+    v_claimed := v_claimed + 1;
+    return next v_row;
+    exit when v_claimed >= p_limit;
+  end loop;
+
+  return;
+end;
+$$;
+
+-- Marca un envío como hecho (solo desde sending) y suma el uso del mes, una sola vez.
+create or replace function public.pro_mark_sent(p_id uuid, p_provider_message_id text, p_now timestamptz)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+#variable_conflict use_column
+declare
+  v_business_id uuid;
+begin
+  update public.outbox_messages o
+  set status = 'sent', sent_at = p_now, provider_message_id = p_provider_message_id, last_error = null
+  where o.id = p_id and o.status = 'sending'
+  returning o.business_id into v_business_id;
+
+  if not found then
+    return false;
+  end if;
+
+  insert into public.message_usage as u (business_id, month, sent)
+  values (v_business_id, date_trunc('month', p_now at time zone 'America/Mexico_City')::date, 1)
+  on conflict (business_id, month) do update set sent = u.sent + 1;
+
+  return true;
+end;
+$$;
+
+-- Registra un fallo. Con reintento y menos de 3 intentos vuelve a la cola en 15 minutos.
+-- Devuelve el estado nuevo ('queued' o 'failed'), o nulo si el renglón no estaba en sending.
+create or replace function public.pro_mark_failed(p_id uuid, p_error text, p_retry boolean, p_now timestamptz)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+#variable_conflict use_column
+declare
+  v_status text;
+begin
+  update public.outbox_messages o
+  set status = case when coalesce(p_retry, false) and o.attempts < 3 then 'queued' else 'failed' end,
+      scheduled_for = case
+        when coalesce(p_retry, false) and o.attempts < 3 then p_now + interval '15 minutes'
+        else o.scheduled_for
+      end,
+      claimed_at = null,
+      last_error = left(p_error, 300)
+  where o.id = p_id and o.status = 'sending'
+  returning o.status into v_status;
+
+  return v_status;
+end;
+$$;
+
+-- Baja de un WhatsApp en un negocio: marca los contactos y detiene lo que seguía en cola.
+-- Devuelve cuántos contactos cambiaron (los que ya estaban dados de baja no se cuentan).
+create or replace function public.pro_opt_out(p_business_id uuid, p_whatsapp text, p_now timestamptz)
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+#variable_conflict use_column
+declare
+  v_count int;
+begin
+  update public.contacts c
+  set opted_out_at = p_now
+  where c.business_id = p_business_id
+    and c.whatsapp = p_whatsapp
+    and c.opted_out_at is null;
+  get diagnostics v_count = row_count;
+
+  update public.outbox_messages o
+  set status = 'skipped', skip_reason = 'opted_out'
+  where o.business_id = p_business_id
+    and o.status = 'queued'
+    and o.contact_id in (
+      select c.id from public.contacts c
+      where c.business_id = p_business_id and c.whatsapp = p_whatsapp
+    );
+
+  return v_count;
+end;
+$$;
+
+revoke all on function public.pro_plan_cap(text) from public, anon, authenticated;
+revoke all on function public.pro_enqueue_message(uuid, uuid, text, uuid, text, jsonb, text, timestamptz) from public, anon, authenticated;
+revoke all on function public.pro_claim_outbox(int, int, timestamptz) from public, anon, authenticated;
+revoke all on function public.pro_mark_sent(uuid, text, timestamptz) from public, anon, authenticated;
+revoke all on function public.pro_mark_failed(uuid, text, boolean, timestamptz) from public, anon, authenticated;
+revoke all on function public.pro_opt_out(uuid, text, timestamptz) from public, anon, authenticated;
+grant execute on function public.pro_plan_cap(text) to service_role;
+grant execute on function public.pro_enqueue_message(uuid, uuid, text, uuid, text, jsonb, text, timestamptz) to service_role;
+grant execute on function public.pro_claim_outbox(int, int, timestamptz) to service_role;
+grant execute on function public.pro_mark_sent(uuid, text, timestamptz) to service_role;
+grant execute on function public.pro_mark_failed(uuid, text, boolean, timestamptz) to service_role;
+grant execute on function public.pro_opt_out(uuid, text, timestamptz) to service_role;

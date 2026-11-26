@@ -12,6 +12,11 @@ export type ProfileLinkType =
 export type QrMode = "review" | "capture";
 export type ProGiro = "restaurante" | "barberia" | "salon-spa" | "gimnasio" | "clinica" | "otro";
 export type BenefitKind = "wifi" | "menu" | "cupon" | "otro";
+export type ProPlanId = "basico" | "intermedio" | "pro";
+export type OutboxKind = "welcome" | "birthday" | "inactive" | "campaign";
+export type OutboxStatus = "queued" | "sending" | "sent" | "failed" | "skipped";
+export type CampaignSegment = "todos" | "frecuentes" | "inactivos" | "cumple-mes";
+export type CampaignStatus = "scheduled" | "queued" | "sent" | "cancelled";
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
 export type QrCode = {
@@ -207,6 +212,8 @@ export type Business = {
   name: string;
   giro: ProGiro;
   google_review_url: string | null;
+  plan: ProPlanId | null;
+  plan_set_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -235,6 +242,7 @@ export type Contact = {
   visit_count: number;
   last_visit_at: string;
   first_qr_code_id: string | null;
+  opted_out_at: string | null;
   created_at: string;
 };
 
@@ -245,6 +253,51 @@ export type VisitFeedback = {
   rating: number | null;
   message: string | null;
   created_at: string;
+};
+
+export type MessageSettings = {
+  business_id: string;
+  welcome_on: boolean;
+  birthday_on: boolean;
+  inactive_on: boolean;
+  updated_at: string;
+};
+
+export type Campaign = {
+  id: string;
+  business_id: string;
+  segment: CampaignSegment;
+  text: string;
+  status: CampaignStatus;
+  scheduled_for: string;
+  recipients_count: number | null;
+  created_at: string;
+};
+
+export type OutboxMessage = {
+  id: string;
+  business_id: string;
+  contact_id: string;
+  kind: OutboxKind;
+  campaign_id: string | null;
+  template_name: string;
+  template_params: Json;
+  status: OutboxStatus;
+  skip_reason: string | null;
+  attempts: number;
+  dedupe_key: string;
+  scheduled_for: string;
+  claimed_at: string | null;
+  sent_at: string | null;
+  provider_message_id: string | null;
+  last_error: string | null;
+  created_at: string;
+};
+
+export type MessageUsage = {
+  business_id: string;
+  month: string;
+  sent: number;
 };
 
 export type Database = {
@@ -477,6 +530,74 @@ export type Database = {
           }
         ];
       };
+      message_settings: {
+        Row: MessageSettings;
+        Insert: Partial<Omit<MessageSettings, "updated_at">> & { business_id: string };
+        Update: Partial<Omit<MessageSettings, "updated_at">>;
+        Relationships: [
+          {
+            foreignKeyName: "message_settings_business_id_fkey";
+            columns: ["business_id"];
+            isOneToOne: true;
+            referencedRelation: "businesses";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
+      campaigns: {
+        Row: Campaign;
+        Insert: Partial<Omit<Campaign, "id" | "created_at">> & {
+          business_id: string;
+          segment: CampaignSegment;
+          text: string;
+          status: CampaignStatus;
+          scheduled_for: string;
+        };
+        Update: Partial<Omit<Campaign, "id" | "created_at">>;
+        Relationships: [
+          {
+            foreignKeyName: "campaigns_business_id_fkey";
+            columns: ["business_id"];
+            isOneToOne: false;
+            referencedRelation: "businesses";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
+      outbox_messages: {
+        Row: OutboxMessage;
+        Insert: Partial<Omit<OutboxMessage, "id" | "created_at">> & {
+          business_id: string;
+          contact_id: string;
+          kind: OutboxKind;
+          template_name: string;
+          dedupe_key: string;
+        };
+        Update: Partial<Omit<OutboxMessage, "id" | "created_at">>;
+        Relationships: [
+          {
+            foreignKeyName: "outbox_messages_business_id_fkey";
+            columns: ["business_id"];
+            isOneToOne: false;
+            referencedRelation: "businesses";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
+      message_usage: {
+        Row: MessageUsage;
+        Insert: Partial<MessageUsage> & { business_id: string; month: string };
+        Update: Partial<MessageUsage>;
+        Relationships: [
+          {
+            foreignKeyName: "message_usage_business_id_fkey";
+            columns: ["business_id"];
+            isOneToOne: false;
+            referencedRelation: "businesses";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -509,6 +630,39 @@ export type Database = {
       pro_record_visit: {
         Args: { p_code: string; p_contact_id: string };
         Returns: { visit_count: number; counted: boolean }[];
+      };
+      pro_plan_cap: {
+        Args: { p_plan: string | null };
+        Returns: number;
+      };
+      pro_enqueue_message: {
+        Args: {
+          p_business_id: string;
+          p_contact_id: string;
+          p_kind: OutboxKind;
+          p_campaign_id: string | null;
+          p_template_name: string;
+          p_template_params: Json;
+          p_dedupe_key: string;
+          p_scheduled_for: string;
+        };
+        Returns: boolean;
+      };
+      pro_claim_outbox: {
+        Args: { p_limit: number; p_daily_cap: number; p_now: string };
+        Returns: OutboxMessage[];
+      };
+      pro_mark_sent: {
+        Args: { p_id: string; p_provider_message_id: string | null; p_now: string };
+        Returns: boolean;
+      };
+      pro_mark_failed: {
+        Args: { p_id: string; p_error: string; p_retry: boolean; p_now: string };
+        Returns: string | null;
+      };
+      pro_opt_out: {
+        Args: { p_business_id: string; p_whatsapp: string; p_now: string };
+        Returns: number;
       };
     };
     Enums: {
