@@ -18,6 +18,10 @@ export PRO_CAPTURE_ENABLED=true
 # Mensajes solo en bitácora (nunca se llama a WhatsApp) y secreto de los trabajos, ambos solo locales.
 export PRO_MESSAGING_MODE=log
 export CRON_SECRET=secreto-local-de-pruebas
+export WHATSAPP_APP_SECRET=secreto-webhook-local
+export WHATSAPP_WEBHOOK_VERIFY_TOKEN=token-local
+# Administrador local (solo pruebas): lo crea `npm run seed:local`.
+export ADMIN_EMAILS=admin@prueba.local
 export NEXT_PUBLIC_SITE_URL="http://localhost:${PORT}"
 export NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_TEST_URL"
 export NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_TEST_ANON_KEY"

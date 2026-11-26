@@ -18,6 +18,7 @@ const db = createClient(url, serviceKey, { auth: { persistSession: false, autoRe
 
 const OWNER_EMAIL = "dueno@prueba.local";
 const OWNER_PASSWORD = "prueba-local-1234";
+const ADMIN_EMAIL = "admin@prueba.local";
 const REVIEW_URL = "https://search.google.com/local/writereview?placeid=TEST";
 const BENEFITS = [
   { kind: "wifi", title: "WiFi gratis", value: "RomaCafe2026", sort_order: 0 },
@@ -30,11 +31,11 @@ function fail(step: string, message: string | undefined): never {
   process.exit(1);
 }
 
-async function ensureOwner(): Promise<string> {
+async function ensureUser(email: string): Promise<string> {
   for (let page = 1; page < 50; page += 1) {
     const { data, error } = await db.auth.admin.listUsers({ page, perPage: 200 });
     if (error) fail("listUsers", error.message);
-    const found = data.users.find((user) => user.email === OWNER_EMAIL);
+    const found = data.users.find((user) => user.email === email);
     if (found) {
       const { error: updateError } = await db.auth.admin.updateUserById(found.id, { password: OWNER_PASSWORD, email_confirm: true });
       if (updateError) fail("updateUser", updateError.message);
@@ -42,10 +43,12 @@ async function ensureOwner(): Promise<string> {
     }
     if (data.users.length < 200) break;
   }
-  const { data, error } = await db.auth.admin.createUser({ email: OWNER_EMAIL, password: OWNER_PASSWORD, email_confirm: true });
+  const { data, error } = await db.auth.admin.createUser({ email, password: OWNER_PASSWORD, email_confirm: true });
   if (error || !data.user) fail("createUser", error?.message);
   return data.user.id;
 }
+
+const ensureOwner = () => ensureUser(OWNER_EMAIL);
 
 async function ensureBusiness(ownerId: string): Promise<string> {
   const { data, error } = await db
@@ -168,8 +171,11 @@ async function main() {
     business_id: businessId,
   });
 
+  await ensureUser(ADMIN_EMAIL);
+
   const site = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3110";
   console.log(`Listo. Dueño: ${OWNER_EMAIL}`);
+  console.log(`Administrador: ${ADMIN_EMAIL} (misma contraseña; /admin/pro con dev:local)`);
   console.log(`Placa encendida (captura): ${site}/user/demo1234`);
   console.log(`Placa en modo reseña:      ${site}/user/demo5678`);
 }
