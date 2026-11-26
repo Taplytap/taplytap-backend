@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CaptureInput } from "@/lib/pro/capture";
+import { enqueueWelcome } from "@/lib/pro/enqueue";
 import { parseGiro, type GiroId } from "@/lib/pro/giros";
 import { isProCaptureEnabled } from "@/lib/pro/flags";
 import { isUuid } from "@/lib/pro/owner";
@@ -114,6 +115,15 @@ export async function registerContact(
     if (error) return failed("registerContact rpc", error);
     const row = rows?.[0];
     if (!row) return { ok: false, reason: "not_found" };
+
+    // Mensaje de bienvenida solo para un contacto nuevo. Un fallo aquí nunca cambia el registro.
+    if (row.is_new) {
+      try {
+        await enqueueWelcome(db, { businessId: row.business_id, contactId: row.contact_id, now: new Date() });
+      } catch (welcomeError) {
+        logServerError("pro/capture-server registerContact welcome", welcomeError);
+      }
+    }
     return { ok: true, contactId: row.contact_id, benefits };
   } catch (error) {
     return failed("registerContact", error);

@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { enqueueBirthdays, enqueueDueCampaigns, enqueueInactive } from "@/lib/pro/enqueue";
 import { messagingMode } from "@/lib/pro/messaging";
 import { drainOutbox } from "@/lib/pro/outbox";
 import { senderFromEnv } from "@/lib/pro/sender";
@@ -50,13 +51,27 @@ export async function runMessagesJob(deps: JobDeps): Promise<JobResult> {
     }
 
     const db = deps.getDb();
+    // Cada encolador va en su propio try/catch: si uno falla, los demás y el envío siguen.
+    const mode = messagingMode(env);
+    const attempt = async (name: string, run: () => Promise<number>): Promise<number> => {
+      try {
+        return await run();
+      } catch (error) {
+        logServerError(`api/jobs/pro-messages ${name}`, error);
+        return 0;
+      }
+    };
+    const enqueued = {
+      birthdays: await attempt("birthdays", () => enqueueBirthdays(db, deps.now, { mode })),
+      inactive: await attempt("inactive", () => enqueueInactive(db, deps.now, { mode })),
+      campaigns: await attempt("campaigns", () => enqueueDueCampaigns(db, deps.now, { mode })),
+    };
     const drained = await drainOutbox(db, sender, {
       limit: DRAIN_LIMIT,
       dailyCap: dailyCap(env.PRO_DAILY_RECIPIENT_CAP),
       now: deps.now,
     });
-    // `enqueued` lo llena la tarea 4 (encoladores de cumpleaños, inactivos y campañas).
-    return { status: 200, body: { ok: true, mode: messagingMode(env), enqueued: {}, drained } };
+    return { status: 200, body: { ok: true, mode: messagingMode(env), enqueued, drained } };
   } catch (error) {
     logServerError("api/jobs/pro-messages", error);
     return { status: 500, body: { ok: false, error: "Falló el trabajo." } };

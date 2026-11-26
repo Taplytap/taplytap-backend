@@ -1,0 +1,414 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  MX_TIME_ZONE,
+  inactiveCutoff,
+  isBirthdayThisMonth,
+  isBirthdayToday,
+  shortDate,
+  zonedParts,
+  type ContactSegment,
+} from "@/lib/pro/contacts";
+import {
+  buildTemplate,
+  dedupeKey,
+  firstNameOf,
+  messagingMode,
+  planAllows,
+  type MessageKind,
+  type MessagingMode,
+} from "@/lib/pro/messaging";
+import type { PlanId } from "@/lib/pro/plans";
+import { logServerError } from "@/lib/server-log";
+import type { Database, MessageSettings } from "@/lib/types";
+
+// Encoladores: deciden QUIÉN recibe QUÉ mensaje. Todos reciben el cliente admin y son puros
+// respecto al tiempo (toda decisión de fecha sale del argumento `now`). El consentimiento del
+// contacto lo exige además la función SQL pro_enqueue_message; aquí también se filtra para que
+// los conteos sean correctos. Nunca se registran nombres ni números.
+
+type Db = SupabaseClient<Database>;
+
+export type EnqueueOptions = { mode?: MessagingMode };
+
+export const CAMPAIGN_RECIPIENT_CAP = 2000; // tope de destinatarios por campaña
+const CAMPAIGNS_PER_RUN = 50;
+const PAGE_SIZE = 500;
+const BUSINESS_PAGE = 200;
+const CONCURRENCY = 10;
+const SEND_HOUR_START = 10; // hora local (Ciudad de México) a la que se envían los avisos automáticos
+const SEND_HOUR_END = 19;
+
+const SETTING_BY_KIND = {
+  welcome: "welcome_on",
+  birthday: "birthday_on",
+  inactive: "inactive_on",
+} as const;
+
+type AutoKind = keyof typeof SETTING_BY_KIND;
+type BusinessRow = { id: string; name: string; plan: PlanId | null };
+type SettingsRow = Pick<MessageSettings, "welcome_on" | "birthday_on" | "inactive_on">;
+type ContactRow = { id: string; name: string; birthday: string | null; last_visit_at: string; visit_count: number };
+
+function isOff(opts?: EnqueueOptions): boolean {
+  return (opts?.mode ?? messagingMode(process.env)) === "off";
+}
+
+// ÚNICO lugar donde se decide si un tipo de mensaje puede encolarse para un negocio: el plan lo
+// permite y, salvo en campañas (que el dueño programa a mano), su ajuste correspondiente está activo.
+export function canEnqueue(
+  business: { plan: PlanId | null },
+  settings: SettingsRow | null,
+  kind: MessageKind,
+): boolean {
+  if (!planAllows(business.plan, kind)) return false;
+  if (kind === "campaign") return true;
+  return settings?.[SETTING_BY_KIND[kind]] === true;
+}
+
+// --- Fechas en Ciudad de México ---------------------------------------------------------------
+
+function mxHour(date: Date): number {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: MX_TIME_ZONE, hour: "2-digit", hourCycle: "h23" }).formatToParts(date);
+  return Number(parts.find((p) => p.type === "hour")?.value);
+}
+
+// Instante UTC en que en Ciudad de México son las `hour`:00 del día indicado.
+function mxLocalHour(year: number, month: number, day: number, hour: number): Date {
+  const guess = Date.UTC(year, month - 1, day, hour);
+  const local = zonedParts(new Date(guess), MX_TIME_ZONE);
+  const localAsUtc = Date.UTC(local.year, local.month - 1, local.day, mxHour(new Date(guess)));
+  return new Date(guess - (localAsUtc - guess));
+}
+
+// 10:00 de hoy (hora de México) o `now` si ya pasó.
+function birthdaySchedule(now: Date): Date {
+  const { year, month, day } = zonedParts(now, MX_TIME_ZONE);
+  const tenAm = mxLocalHour(year, month, day, SEND_HOUR_START);
+  return now.getTime() >= tenAm.getTime() ? now : tenAm;
+}
+
+// Dentro de la ventana 10:00–19:00 (México) se envía ya; fuera, al siguiente 10:00.
+function inactiveSchedule(now: Date): Date {
+  const hour = mxHour(now);
+  if (hour >= SEND_HOUR_START && hour < SEND_HOUR_END) return now;
+  const { year, month, day } = zonedParts(now, MX_TIME_ZONE);
+  const target = hour < SEND_HOUR_START ? { year, month, day } : nextDay(year, month, day);
+  return mxLocalHour(target.year, target.month, target.day, SEND_HOUR_START);
+}
+
+function nextDay(year: number, month: number, day: number): { year: number; month: number; day: number } {
+  const next = new Date(Date.UTC(year, month - 1, day + 1));
+  return { year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate() };
+}
+
+// --- Acceso a datos ---------------------------------------------------------------------------
+
+function fail(where: string, error: unknown): never {
+  logServerError(`pro/enqueue ${where}`, error);
+  throw new Error(`enqueue ${where} falló`);
+}
+
+// Negocios con el ajuste del tipo encendido y plan que lo permite, por páginas (clave: business_id).
+async function* eligibleBusinesses(db: Db, kind: AutoKind): AsyncGenerator<BusinessRow[]> {
+  const column = SETTING_BY_KIND[kind];
+  let after = "";
+  for (;;) {
+    let query = db.from("message_settings").select("business_id, welcome_on, birthday_on, inactive_on").eq(column, true).order("business_id", { ascending: true }).limit(BUSINESS_PAGE);
+    if (after) query = query.gt("business_id", after);
+    const { data: settings, error } = await query;
+    if (error) fail("settings", error);
+    const byBusiness = new Map((settings ?? []).map((row) => [row.business_id, row]));
+    const ids = Array.from(byBusiness.keys());
+    if (ids.length === 0) return;
+    after = ids[ids.length - 1];
+
+    const { data: businesses, error: businessError } = await db.from("businesses").select("id, name, plan").in("id", ids);
+    if (businessError) fail("businesses", businessError);
+    const eligible = (businesses ?? []).filter((b) => canEnqueue(b, byBusiness.get(b.id) ?? null, kind));
+    if (eligible.length > 0) yield eligible;
+    if (ids.length < BUSINESS_PAGE) return;
+  }
+}
+
+type ContactFilter = { inactiveBefore?: string; minVisits?: number; withBirthday?: boolean };
+
+// Contactos con consentimiento y sin baja de un negocio, por páginas (clave: id).
+async function* consentingContacts(db: Db, businessId: string, filter: ContactFilter): AsyncGenerator<ContactRow[]> {
+  let after = "";
+  for (;;) {
+    let query = db
+      .from("contacts")
+      .select("id, name, birthday, last_visit_at, visit_count")
+      .eq("business_id", businessId)
+      .eq("opt_in", true)
+      .is("opted_out_at", null)
+      .order("id", { ascending: true })
+      .limit(PAGE_SIZE);
+    if (after) query = query.gt("id", after);
+    if (filter.inactiveBefore) query = query.lte("last_visit_at", filter.inactiveBefore);
+    if (filter.minVisits) query = query.gte("visit_count", filter.minVisits);
+    if (filter.withBirthday) query = query.not("birthday", "is", null);
+    const { data, error } = await query;
+    if (error) fail("contacts", error);
+    const rows = (data ?? []) as ContactRow[];
+    if (rows.length === 0) return;
+    after = rows[rows.length - 1].id;
+    yield rows;
+    if (rows.length < PAGE_SIZE) return;
+  }
+}
+
+type Job = {
+  contactId: string;
+  kind: MessageKind;
+  campaignId: string | null;
+  template: ReturnType<typeof buildTemplate>;
+  key: string;
+  scheduledFor: Date;
+};
+
+async function enqueueOne(db: Db, businessId: string, job: Job): Promise<boolean> {
+  const { data, error } = await db.rpc("pro_enqueue_message", {
+    p_business_id: businessId,
+    p_contact_id: job.contactId,
+    p_kind: job.kind,
+    p_campaign_id: job.campaignId,
+    p_template_name: job.template.templateName,
+    p_template_params: job.template.params,
+    p_dedupe_key: job.key,
+    p_scheduled_for: job.scheduledFor.toISOString(),
+  });
+  // Solo el código: el mensaje del error de base podría traer datos del contacto.
+  if (error) throw new Error(`pro_enqueue_message falló (${error.code ?? "sin código"})`);
+  return data === true;
+}
+
+// Encola en tandas pequeñas en paralelo. Devuelve cuántos se insertaron y cuántos fallaron.
+async function enqueueMany(db: Db, businessId: string, jobs: Job[]): Promise<{ inserted: number; failed: number }> {
+  let inserted = 0;
+  let failed = 0;
+  for (let i = 0; i < jobs.length; i += CONCURRENCY) {
+    const results = await Promise.allSettled(jobs.slice(i, i + CONCURRENCY).map((job) => enqueueOne(db, businessId, job)));
+    for (const result of results) {
+      if (result.status === "fulfilled") inserted += result.value ? 1 : 0;
+      else failed += 1;
+    }
+  }
+  return { inserted, failed };
+}
+
+function reportFailures(where: string, failed: number): void {
+  if (failed > 0) logServerError(`pro/enqueue ${where}`, new Error(`no se pudieron encolar ${failed} mensajes`));
+}
+
+// --- Bienvenida -------------------------------------------------------------------------------
+
+export async function enqueueWelcome(
+  db: Db,
+  input: { businessId: string; contactId: string; now: Date },
+  opts?: EnqueueOptions,
+): Promise<boolean> {
+  if (isOff(opts)) return false;
+
+  const [businessResult, settingsResult, contactResult] = await Promise.all([
+    db.from("businesses").select("id, name, plan").eq("id", input.businessId).maybeSingle(),
+    db.from("message_settings").select("welcome_on, birthday_on, inactive_on").eq("business_id", input.businessId).maybeSingle(),
+    db
+      .from("contacts")
+      .select("id, name")
+      .eq("id", input.contactId)
+      .eq("business_id", input.businessId)
+      .eq("opt_in", true)
+      .is("opted_out_at", null)
+      .maybeSingle(),
+  ]);
+  if (businessResult.error) fail("welcome business", businessResult.error);
+  if (settingsResult.error) fail("welcome settings", settingsResult.error);
+  if (contactResult.error) fail("welcome contact", contactResult.error);
+  const business = businessResult.data;
+  const contact = contactResult.data;
+  if (!business || !contact || !canEnqueue(business, settingsResult.data, "welcome")) return false;
+
+  return enqueueOne(db, business.id, {
+    contactId: contact.id,
+    kind: "welcome",
+    campaignId: null,
+    template: buildTemplate("welcome", { firstName: firstNameOf(contact.name), businessName: business.name }),
+    key: dedupeKey("welcome", { contactId: contact.id }),
+    scheduledFor: input.now,
+  });
+}
+
+// --- Cumpleaños -------------------------------------------------------------------------------
+
+export async function enqueueBirthdays(db: Db, now: Date, opts?: EnqueueOptions): Promise<number> {
+  if (isOff(opts)) return 0;
+  const year = zonedParts(now, MX_TIME_ZONE).year;
+  const scheduledFor = birthdaySchedule(now);
+  let total = 0;
+  let failed = 0;
+
+  for await (const businesses of eligibleBusinesses(db, "birthday")) {
+    for (const business of businesses) {
+      // El día y el mes no se filtran en PostgREST: se revisan por páginas, solo con cumpleaños capturado.
+      for await (const page of consentingContacts(db, business.id, { withBirthday: true })) {
+        const jobs: Job[] = page
+          .filter((contact) => isBirthdayToday(contact.birthday, now))
+          .map((contact) => ({
+            contactId: contact.id,
+            kind: "birthday" as const,
+            campaignId: null,
+            template: buildTemplate("birthday", { firstName: firstNameOf(contact.name), businessName: business.name }),
+            key: dedupeKey("birthday", { contactId: contact.id, year }),
+            scheduledFor,
+          }));
+        const result = await enqueueMany(db, business.id, jobs);
+        total += result.inserted;
+        failed += result.failed;
+      }
+    }
+  }
+  reportFailures("birthdays", failed);
+  return total;
+}
+
+// --- Inactivos --------------------------------------------------------------------------------
+
+export async function enqueueInactive(db: Db, now: Date, opts?: EnqueueOptions): Promise<number> {
+  if (isOff(opts)) return 0;
+  const cutoff = inactiveCutoff(now).toISOString();
+  const scheduledFor = inactiveSchedule(now);
+  let total = 0;
+  let failed = 0;
+
+  for await (const businesses of eligibleBusinesses(db, "inactive")) {
+    for (const business of businesses) {
+      for await (const page of consentingContacts(db, business.id, { inactiveBefore: cutoff })) {
+        const jobs: Job[] = page.map((contact) => ({
+          contactId: contact.id,
+          kind: "inactive" as const,
+          campaignId: null,
+          template: buildTemplate("inactive", { firstName: firstNameOf(contact.name), businessName: business.name }),
+          // Una vez por periodo de inactividad: la clave cambia solo cuando el contacto vuelve a visitar.
+          key: dedupeKey("inactive", { contactId: contact.id, lastVisitDate: shortDate(contact.last_visit_at) }),
+          scheduledFor,
+        }));
+        const result = await enqueueMany(db, business.id, jobs);
+        total += result.inserted;
+        failed += result.failed;
+      }
+    }
+  }
+  reportFailures("inactive", failed);
+  return total;
+}
+
+// --- Campañas ---------------------------------------------------------------------------------
+
+type DueCampaign = { id: string; business_id: string; segment: ContactSegment; text: string };
+
+async function setCampaignStatus(db: Db, id: string, from: "scheduled" | "queued", to: "queued" | "cancelled" | "scheduled"): Promise<boolean> {
+  const { data, error } = await db.from("campaigns").update({ status: to }).eq("id", id).eq("status", from).select("id");
+  if (error) fail("campaign status", error);
+  return (data ?? []).length > 0;
+}
+
+async function expandCampaign(db: Db, campaign: DueCampaign, business: BusinessRow, now: Date): Promise<number> {
+  const filter: ContactFilter =
+    campaign.segment === "frecuentes"
+      ? { minVisits: 2 }
+      : campaign.segment === "inactivos"
+        ? { inactiveBefore: inactiveCutoff(now).toISOString() }
+        : campaign.segment === "cumple-mes"
+          ? { withBirthday: true }
+          : {};
+
+  let considered = 0;
+  let inserted = 0;
+  let failed = 0;
+  for await (const page of consentingContacts(db, campaign.business_id, filter)) {
+    const matching = page
+      .filter((contact) => campaign.segment !== "cumple-mes" || isBirthdayThisMonth(contact.birthday, now))
+      .slice(0, CAMPAIGN_RECIPIENT_CAP - considered);
+    considered += matching.length;
+    const jobs: Job[] = matching.map((contact) => ({
+      contactId: contact.id,
+      kind: "campaign" as const,
+      campaignId: campaign.id,
+      template: buildTemplate("campaign", {
+        firstName: firstNameOf(contact.name),
+        businessName: business.name,
+        campaignText: campaign.text,
+      }),
+      key: dedupeKey("campaign", { contactId: contact.id, campaignId: campaign.id }),
+      scheduledFor: now,
+    }));
+    const result = await enqueueMany(db, campaign.business_id, jobs);
+    inserted += result.inserted;
+    failed += result.failed;
+    if (considered >= CAMPAIGN_RECIPIENT_CAP) break;
+  }
+  if (failed > 0) throw new Error(`no se pudieron encolar ${failed} mensajes de campaña`);
+  return inserted;
+}
+
+export async function enqueueDueCampaigns(db: Db, now: Date, opts?: EnqueueOptions): Promise<number> {
+  if (isOff(opts)) return 0;
+
+  const { data, error } = await db
+    .from("campaigns")
+    .select("id, business_id, segment, text")
+    .eq("status", "scheduled")
+    .lte("scheduled_for", now.toISOString())
+    .order("scheduled_for", { ascending: true })
+    .limit(CAMPAIGNS_PER_RUN);
+  if (error) fail("campaigns", error);
+
+  let total = 0;
+  for (const campaign of (data ?? []) as DueCampaign[]) {
+    try {
+      const { data: business, error: businessError } = await db
+        .from("businesses")
+        .select("id, name, plan")
+        .eq("id", campaign.business_id)
+        .maybeSingle();
+      if (businessError) fail("campaign business", businessError);
+
+      // Un negocio que perdió el plan, o un texto inservible, cancelan la campaña sin encolar nada.
+      let usable = Boolean(business) && canEnqueue(business as BusinessRow, null, "campaign");
+      if (usable) {
+        try {
+          buildTemplate("campaign", { firstName: "x", businessName: (business as BusinessRow).name, campaignText: campaign.text });
+        } catch {
+          usable = false;
+        }
+      }
+      if (!usable) {
+        await setCampaignStatus(db, campaign.id, "scheduled", "cancelled");
+        continue;
+      }
+
+      // Reclamo condicional: de dos corridas simultáneas solo una expande la campaña.
+      if (!(await setCampaignStatus(db, campaign.id, "scheduled", "queued"))) continue;
+
+      try {
+        const inserted = await expandCampaign(db, campaign, business as BusinessRow, now);
+        const { count, error: countError } = await db
+          .from("outbox_messages")
+          .select("id", { count: "exact", head: true })
+          .eq("campaign_id", campaign.id);
+        if (countError) fail("campaign count", countError);
+        const { error: updateError } = await db.from("campaigns").update({ recipients_count: count ?? inserted }).eq("id", campaign.id);
+        if (updateError) fail("campaign recipients", updateError);
+        total += inserted;
+      } catch (expandError) {
+        // La clave de cada mensaje es única: reintentar la campaña en la próxima corrida no duplica nada.
+        await setCampaignStatus(db, campaign.id, "queued", "scheduled");
+        throw expandError;
+      }
+    } catch (campaignError) {
+      logServerError("pro/enqueue campaign", campaignError);
+    }
+  }
+  return total;
+}
