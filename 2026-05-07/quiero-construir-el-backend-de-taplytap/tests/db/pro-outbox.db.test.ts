@@ -98,7 +98,7 @@ describe("drainOutbox", () => {
 
     const summary = await drainOutbox(typed, sender, opts());
 
-    assert.deepEqual(summary, { claimed: 1, sent: 1, failed: 0, retried: 0 });
+    assert.deepEqual(summary, { claimed: 1, sent: 1, failed: 0, retried: 0, skipped: 0, released: 0 });
     assert.equal(sender.calls.length, 1);
     assert.deepEqual(sender.calls[0], {
       to: item.whatsapp,
@@ -121,7 +121,7 @@ describe("drainOutbox", () => {
 
     const summary = await drainOutbox(typed, sender, opts());
 
-    assert.deepEqual(summary, { claimed: 1, sent: 0, failed: 0, retried: 1 });
+    assert.deepEqual(summary, { claimed: 1, sent: 0, failed: 0, retried: 1, skipped: 0, released: 0 });
     const row = await outboxByKey(item.key);
     assert.equal(row.status, "queued");
     assert.equal(row.last_error, "WhatsApp 503");
@@ -135,7 +135,7 @@ describe("drainOutbox", () => {
 
     const summary = await drainOutbox(typed, sender, opts());
 
-    assert.deepEqual(summary, { claimed: 1, sent: 0, failed: 1, retried: 0 });
+    assert.deepEqual(summary, { claimed: 1, sent: 0, failed: 1, retried: 0, skipped: 0, released: 0 });
     const row = await outboxByKey(item.key);
     assert.equal(row.status, "failed");
     assert.equal(row.last_error, "WhatsApp 400 (code 131026)");
@@ -153,7 +153,7 @@ describe("drainOutbox", () => {
 
     const summary = await drainOutbox(typed, sender, opts());
 
-    assert.deepEqual(summary, { claimed: 3, sent: 2, failed: 0, retried: 1 });
+    assert.deepEqual(summary, { claimed: 3, sent: 2, failed: 0, retried: 1, skipped: 0, released: 0 });
     assert.equal(sender.calls.length, 3);
     const thrown = await outboxByKey(items[1].key);
     assert.equal(thrown.status, "queued");
@@ -192,7 +192,7 @@ describe("drainOutbox", () => {
 
     const summary = await drainOutbox(typed, sender, { limit: 50, dailyCap: 2, now: NOW });
 
-    assert.deepEqual(summary, { claimed: 2, sent: 2, failed: 0, retried: 0 });
+    assert.deepEqual(summary, { claimed: 2, sent: 2, failed: 0, retried: 0, skipped: 0, released: 0 });
     assert.equal(sender.calls.length, 2);
     const statuses = await Promise.all(items.map(async (item) => (await outboxByKey(item.key)).status));
     assert.equal(statuses.filter((s) => s === "sent").length, 2);
@@ -202,7 +202,57 @@ describe("drainOutbox", () => {
   it("sin nada en la cola devuelve ceros y no llama al proveedor", async () => {
     const sender = okSender();
     const summary = await drainOutbox(typed, sender, { limit: 50, dailyCap: 1000, now: new Date("2029-01-01T00:00:00Z") });
-    assert.deepEqual(summary, { claimed: 0, sent: 0, failed: 0, retried: 0 });
+    assert.deepEqual(summary, { claimed: 0, sent: 0, failed: 0, retried: 0, skipped: 0, released: 0 });
     assert.equal(sender.calls.length, 0);
+  });
+
+  it("un contacto que se da de baja entre el claim y el envío no se pasa al proveedor", async () => {
+    const business = await newBusiness();
+    const first = await queueOne(business);
+    const second = await queueOne(business);
+    const sender = recorder(async (input) => {
+      if (input.to === first.whatsapp) {
+        await db.from("contacts").update({ opted_out_at: new Date().toISOString() }).eq("id", second.contactId);
+      }
+      return { ok: true, providerMessageId: randomId("wamid.") };
+    });
+
+    const summary = await drainOutbox(typed, sender, opts());
+
+    assert.deepEqual(summary, { claimed: 2, sent: 1, failed: 0, retried: 0, skipped: 1, released: 0 });
+    assert.deepEqual(
+      sender.calls.map((call) => call.to),
+      [first.whatsapp],
+    );
+    const skipped = await outboxByKey(second.key);
+    assert.equal(skipped.status, "skipped");
+    assert.equal(await usageSum(business), 1);
+  });
+
+  it("al pasar el presupuesto de tiempo envía lo ya empezado y libera el resto sin gastar intentos", async () => {
+    const business = await newBusiness();
+    const items = [await queueOne(business), await queueOne(business), await queueOne(business)];
+    let clockMs = 0;
+    const sender = recorder(() => {
+      clockMs = 50_000;
+      return { ok: true, providerMessageId: randomId("wamid.") };
+    });
+
+    const summary = await drainOutbox(typed, sender, { ...opts(), budgetMs: 40_000, clock: () => clockMs });
+
+    assert.deepEqual(summary, { claimed: 3, sent: 1, failed: 0, retried: 0, skipped: 0, released: 2 });
+    assert.equal(sender.calls.length, 1);
+    assert.equal((await outboxByKey(items[0].key)).status, "sent");
+    for (const item of items.slice(1)) {
+      const row = await outboxByKey(item.key);
+      assert.equal(row.status, "queued");
+      assert.equal(row.attempts, 0);
+    }
+
+    // Quedan listos para reclamarse de inmediato.
+    const next = okSender();
+    const again = await drainOutbox(typed, next, opts());
+    assert.deepEqual(again, { claimed: 2, sent: 2, failed: 0, retried: 0, skipped: 0, released: 0 });
+    assert.equal(await usageSum(business), 3);
   });
 });

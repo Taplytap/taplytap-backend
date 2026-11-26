@@ -184,6 +184,7 @@ declare
   v_recipients text[];
   v_remaining jsonb := '{}'::jsonb;
   v_claimed int := 0;
+  v_cap int := coalesce(p_daily_cap, 0);
   v_left int;
   r record;
   v_row public.outbox_messages%rowtype;
@@ -194,9 +195,10 @@ begin
 
   perform pg_advisory_xact_lock(hashtext('pro_claim_outbox'));
 
-  -- (a) Renglones atorados en sending más de 10 minutos vuelven a la cola.
+  -- (a) Renglones atorados en sending más de 10 minutos vuelven a la cola. Conservan claimed_at
+  -- para que pro_mark_sent reconozca el envío tardío del primer trabajador.
   update public.outbox_messages o
-  set status = 'queued', claimed_at = null
+  set status = 'queued'
   where o.id in (
     select s.id from public.outbox_messages s
     where s.status = 'sending' and s.claimed_at < p_now - interval '10 minutes'
@@ -247,6 +249,9 @@ begin
     join public.businesses b on b.id = o.business_id
     where o.status = 'queued'
       and o.scheduled_for <= p_now
+      and c.opt_in
+      and c.opted_out_at is null
+      and pro_plan_cap(b.plan) > 0
     order by o.scheduled_for, o.created_at, o.id
     for update of o skip locked
   loop
@@ -265,7 +270,7 @@ begin
     end if;
 
     if not (r.whatsapp = any (v_recipients)) then
-      if coalesce(array_length(v_recipients, 1), 0) >= p_daily_cap then
+      if coalesce(array_length(v_recipients, 1), 0) >= v_cap then
         continue;
       end if;
       v_recipients := v_recipients || r.whatsapp;
@@ -288,7 +293,8 @@ begin
 end;
 $$;
 
--- Marca un envío como hecho (solo desde sending) y suma el uso del mes, una sola vez.
+-- Marca un envío como hecho y suma el uso del mes, una sola vez. Acepta un renglón en sending o
+-- uno que volvió a queued tras atorarse (claimed_at no nulo): el primer envío sí ocurrió.
 create or replace function public.pro_mark_sent(p_id uuid, p_provider_message_id text, p_now timestamptz)
 returns boolean
 language plpgsql
@@ -301,7 +307,8 @@ declare
 begin
   update public.outbox_messages o
   set status = 'sent', sent_at = p_now, provider_message_id = p_provider_message_id, last_error = null
-  where o.id = p_id and o.status = 'sending'
+  where o.id = p_id
+    and (o.status = 'sending' or (o.status = 'queued' and o.claimed_at is not null))
   returning o.business_id into v_business_id;
 
   if not found then
@@ -375,13 +382,88 @@ begin
 end;
 $$;
 
+-- Última revisión antes de llamar al proveedor: el contacto sigue con consentimiento y el negocio
+-- con plan. Devuelve el WhatsApp si todo sigue vigente; si no, y el renglón estaba en sending, lo
+-- marca skipped. Cualquier otro estado: sin filas y sin cambios.
+create or replace function public.pro_begin_send(p_id uuid, p_now timestamptz)
+returns table (whatsapp text)
+language plpgsql
+security definer
+set search_path = public
+as $$
+#variable_conflict use_column
+declare
+  v_status text;
+  v_contact_id uuid;
+  v_business_id uuid;
+  v_opt_in boolean;
+  v_opted_out_at timestamptz;
+  v_whatsapp text;
+  v_plan text;
+  v_reason text;
+begin
+  select o.status, o.contact_id, o.business_id
+  into v_status, v_contact_id, v_business_id
+  from public.outbox_messages o
+  where o.id = p_id
+  for update;
+
+  if not found or v_status <> 'sending' then
+    return;
+  end if;
+
+  select c.opt_in, c.opted_out_at, c.whatsapp
+  into v_opt_in, v_opted_out_at, v_whatsapp
+  from public.contacts c
+  where c.id = v_contact_id;
+
+  select b.plan into v_plan from public.businesses b where b.id = v_business_id;
+
+  if v_opt_in is not true or v_opted_out_at is not null then
+    v_reason := 'opted_out';
+  elsif pro_plan_cap(v_plan) <= 0 then
+    v_reason := 'no_plan';
+  end if;
+
+  if v_reason is not null then
+    update public.outbox_messages o
+    set status = 'skipped', skip_reason = v_reason
+    where o.id = p_id;
+    return;
+  end if;
+
+  whatsapp := v_whatsapp;
+  return next;
+end;
+$$;
+
+-- Devuelve a la cola un renglón tomado que no se llegó a intentar (sin gastar un intento).
+create or replace function public.pro_release_claim(p_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+#variable_conflict use_column
+begin
+  update public.outbox_messages o
+  set status = 'queued', attempts = greatest(o.attempts - 1, 0), claimed_at = null
+  where o.id = p_id and o.status = 'sending';
+  return found;
+end;
+$$;
+
 revoke all on function public.pro_plan_cap(text) from public, anon, authenticated;
 revoke all on function public.pro_enqueue_message(uuid, uuid, text, uuid, text, jsonb, text, timestamptz) from public, anon, authenticated;
 revoke all on function public.pro_claim_outbox(int, int, timestamptz) from public, anon, authenticated;
 revoke all on function public.pro_mark_sent(uuid, text, timestamptz) from public, anon, authenticated;
 revoke all on function public.pro_mark_failed(uuid, text, boolean, timestamptz) from public, anon, authenticated;
 revoke all on function public.pro_opt_out(uuid, text, timestamptz) from public, anon, authenticated;
+revoke all on function public.pro_begin_send(uuid, timestamptz) from public, anon, authenticated;
+revoke all on function public.pro_release_claim(uuid) from public, anon, authenticated;
 grant execute on function public.pro_plan_cap(text) to service_role;
+grant execute on function public.pro_begin_send(uuid, timestamptz) to service_role;
+grant execute on function public.pro_release_claim(uuid) to service_role;
 grant execute on function public.pro_enqueue_message(uuid, uuid, text, uuid, text, jsonb, text, timestamptz) to service_role;
 grant execute on function public.pro_claim_outbox(int, int, timestamptz) to service_role;
 grant execute on function public.pro_mark_sent(uuid, text, timestamptz) to service_role;

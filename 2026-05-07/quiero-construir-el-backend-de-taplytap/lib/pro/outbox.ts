@@ -6,7 +6,16 @@ import { logServerError } from "@/lib/server-log";
 
 type Db = SupabaseClient<Database>;
 
-export type DrainSummary = { claimed: number; sent: number; failed: number; retried: number };
+export type DrainSummary = {
+  claimed: number;
+  sent: number;
+  failed: number;
+  retried: number;
+  skipped: number;
+  released: number;
+};
+
+const DEFAULT_BUDGET_MS = 40_000;
 
 function paramsOf(value: unknown): string[] {
   return Array.isArray(value) ? value.map((item) => String(item)) : [];
@@ -15,9 +24,12 @@ function paramsOf(value: unknown): string[] {
 export async function drainOutbox(
   db: Db,
   sender: MessageSender,
-  opts: { limit: number; dailyCap: number; now: Date },
+  opts: { limit: number; dailyCap: number; now: Date; budgetMs?: number; clock?: () => number },
 ): Promise<DrainSummary> {
-  const summary: DrainSummary = { claimed: 0, sent: 0, failed: 0, retried: 0 };
+  const summary: DrainSummary = { claimed: 0, sent: 0, failed: 0, retried: 0, skipped: 0, released: 0 };
+  const clock = opts.clock ?? Date.now;
+  const budgetMs = opts.budgetMs ?? DEFAULT_BUDGET_MS;
+  const startedAt = clock();
   const nowIso = opts.now.toISOString();
 
   const { data: claimed, error: claimError } = await db.rpc("pro_claim_outbox", {
@@ -30,14 +42,6 @@ export async function drainOutbox(
   const rows = claimed ?? [];
   summary.claimed = rows.length;
   if (rows.length === 0) return summary;
-
-  const whatsappById = new Map<string, string>();
-  const { data: contacts, error: contactsError } = await db
-    .from("contacts")
-    .select("id, whatsapp")
-    .in("id", Array.from(new Set(rows.map((row) => row.contact_id))));
-  if (contactsError) logServerError("drainOutbox contacts", contactsError);
-  for (const contact of contacts ?? []) whatsappById.set(contact.id, contact.whatsapp);
 
   const markFailed = async (id: string, error: string, retry: boolean) => {
     const { data, error: markError } = await db.rpc("pro_mark_failed", {
@@ -54,10 +58,32 @@ export async function drainOutbox(
     else if (data === "failed") summary.failed += 1;
   };
 
-  for (const row of rows) {
-    const whatsapp = whatsappById.get(row.contact_id);
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index];
+
+    if (clock() - startedAt > budgetMs) {
+      // Sin tiempo: lo que no se alcanzó a intentar vuelve a la cola sin gastar intento.
+      for (const pending of rows.slice(index)) {
+        const { data, error: releaseError } = await db.rpc("pro_release_claim", { p_id: pending.id });
+        if (releaseError) logServerError("drainOutbox pro_release_claim", releaseError);
+        else if (data === true) summary.released += 1;
+      }
+      break;
+    }
+
+    // Última revisión de consentimiento y plan, justo antes de llamar al proveedor.
+    const { data: begin, error: beginError } = await db.rpc("pro_begin_send", {
+      p_id: row.id,
+      p_now: new Date().toISOString(),
+    });
+    if (beginError) {
+      // El renglón se queda en sending y vuelve a la cola solo a los 10 minutos.
+      logServerError("drainOutbox pro_begin_send", beginError);
+      continue;
+    }
+    const whatsapp = begin?.[0]?.whatsapp;
     if (!whatsapp) {
-      await markFailed(row.id, "Contacto no disponible.", false);
+      summary.skipped += 1;
       continue;
     }
 

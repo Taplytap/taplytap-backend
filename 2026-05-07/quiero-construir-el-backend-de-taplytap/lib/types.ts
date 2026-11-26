@@ -664,6 +664,14 @@ export type Database = {
         Args: { p_business_id: string; p_whatsapp: string; p_now: string };
         Returns: number;
       };
+      pro_begin_send: {
+        Args: { p_id: string; p_now: string };
+        Returns: { whatsapp: string }[];
+      };
+      pro_release_claim: {
+        Args: { p_id: string };
+        Returns: boolean;
+      };
     };
     Enums: {
       qr_status: QrStatus;
