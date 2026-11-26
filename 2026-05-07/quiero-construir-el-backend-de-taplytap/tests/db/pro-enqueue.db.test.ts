@@ -3,7 +3,8 @@ import { afterEach, describe, it } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { registerContact } from "@/lib/pro/capture-server";
 import { runMessagesJob } from "@/lib/pro/job";
-import { canEnqueue, enqueueBirthdays, enqueueDueCampaigns, enqueueInactive, enqueueWelcome } from "@/lib/pro/enqueue";
+import { canEnqueue, completeCampaigns, enqueueBirthdays, enqueueDueCampaigns, enqueueInactive, enqueueWelcome } from "@/lib/pro/enqueue";
+import { segmentOf, type ContactSegment } from "@/lib/pro/contacts";
 import type { Database } from "@/lib/types";
 import { createPlate, createUser, randomWhatsapp, serviceClient } from "./helpers";
 
@@ -97,6 +98,419 @@ async function campaignRow(id: string): Promise<{ status: string; recipients_cou
   assert.equal(error, null, error?.message);
   return data as { status: string; recipients_count: number | null };
 }
+
+type RpcHandler = (fn: string, args: Record<string, unknown>) => Promise<unknown> | undefined;
+
+// Cliente que deja pasar todo salvo lo que el manejador responda (devolver undefined = llamada real).
+function rpcWrapper(handler: RpcHandler): SupabaseClient<Database> {
+  return new Proxy(typed, {
+    get(target, prop, receiver) {
+      if (prop !== "rpc") return Reflect.get(target, prop, receiver);
+      return (fn: string, args: Record<string, unknown>) =>
+        handler(fn, args) ?? (target.rpc as (f: string, a: unknown) => unknown).call(target, fn, args);
+    },
+  });
+}
+
+function enqueueCounter(businessId: string): { client: SupabaseClient<Database>; calls: () => number } {
+  let calls = 0;
+  const client = rpcWrapper((fn, args) => {
+    if (fn === "pro_enqueue_message" && args.p_business_id === businessId) calls += 1;
+    return undefined;
+  });
+  return { client, calls: () => calls };
+}
+
+// Cadena de consulta que siempre responde con un error de base.
+function failingChain(): unknown {
+  const chain: unknown = new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        if (prop === "then") {
+          return (resolve: (value: unknown) => void) => resolve({ data: null, error: { code: "XX000", message: "boom" }, count: null });
+        }
+        return () => chain;
+      },
+    },
+  );
+  return chain;
+}
+
+// Cliente cuyas consultas a una tabla fallan (opcionalmente solo los update que cumplan `onlyUpdate`).
+function failingTable(table: string, onlyUpdate?: (values: Record<string, unknown>) => boolean): SupabaseClient<Database> {
+  return new Proxy(typed, {
+    get(target, prop, receiver) {
+      if (prop !== "from") return Reflect.get(target, prop, receiver);
+      return (name: string) => {
+        const real = (target.from as unknown as (n: string) => Record<string, unknown>).call(target, name);
+        if (name !== table) return real;
+        if (!onlyUpdate) return failingChain();
+        return new Proxy(real, {
+          get(inner, key) {
+            const value = Reflect.get(inner, key);
+            if (key === "update") {
+              return (values: Record<string, unknown>) =>
+                onlyUpdate(values) ? failingChain() : (value as (v: unknown) => unknown).call(inner, values);
+            }
+            return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(inner) : value;
+          },
+        });
+      };
+    },
+  });
+}
+
+async function stamps(businessId: string): Promise<{ birthday_enqueued_on: string | null; inactive_enqueued_on: string | null }> {
+  const { data, error } = await db
+    .from("message_settings")
+    .select("birthday_enqueued_on, inactive_enqueued_on")
+    .eq("business_id", businessId)
+    .single();
+  assert.equal(error, null, error?.message);
+  return data as { birthday_enqueued_on: string | null; inactive_enqueued_on: string | null };
+}
+
+describe("una revisión por día y negocio (cumpleaños e inactivos)", () => {
+  const NEXT_DAY = new Date("2031-06-16T18:00:00Z");
+
+  it("cumpleaños: la segunda llamada del mismo día no hace trabajo por contacto; al día siguiente (México) vuelve a correr", async () => {
+    const business = await newBusiness("pro", { birthday_on: true });
+    await newContact(business, { birthday: "1990-06-15" });
+    await newContact(business, { birthday: "1990-06-16" });
+    const first = enqueueCounter(business);
+    const second = enqueueCounter(business);
+    const third = enqueueCounter(business);
+
+    await enqueueBirthdays(first.client, NOON, LOG);
+    assert.equal(first.calls(), 1);
+    assert.equal((await stamps(business)).birthday_enqueued_on, "2031-06-15");
+
+    assert.equal(await enqueueBirthdays(second.client, NOON, LOG), 0);
+    assert.equal(second.calls(), 0);
+
+    assert.ok((await enqueueBirthdays(third.client, NEXT_DAY, LOG)) >= 1);
+    assert.equal(third.calls(), 1);
+    assert.equal((await stamps(business)).birthday_enqueued_on, "2031-06-16");
+  });
+
+  it("la fecha del marcador es la de México: a las 23:30 locales (ya día siguiente en UTC) sigue siendo hoy", async () => {
+    const business = await newBusiness("pro", { birthday_on: true, inactive_on: true });
+    await enqueueBirthdays(typed, new Date("2031-06-16T05:30:00Z"), LOG);
+    await enqueueInactive(typed, new Date("2031-06-16T05:30:00Z"), LOG);
+    assert.deepEqual(await stamps(business), { birthday_enqueued_on: "2031-06-15", inactive_enqueued_on: "2031-06-15" });
+  });
+
+  it("inactivos: la segunda llamada del mismo día no hace trabajo por contacto; al día siguiente vuelve a correr", async () => {
+    const business = await newBusiness("pro", { inactive_on: true });
+    await newContact(business, { last_visit_at: "2031-05-01T18:00:00Z" });
+    const first = enqueueCounter(business);
+    const second = enqueueCounter(business);
+    const third = enqueueCounter(business);
+
+    assert.ok((await enqueueInactive(first.client, NOON, LOG)) >= 1);
+    assert.equal(first.calls(), 1);
+    assert.equal((await stamps(business)).inactive_enqueued_on, "2031-06-15");
+
+    assert.equal(await enqueueInactive(second.client, NOON, LOG), 0);
+    assert.equal(second.calls(), 0);
+
+    await enqueueInactive(third.client, NEXT_DAY, LOG);
+    assert.equal(third.calls(), 1); // vuelve a intentar (la clave evita el duplicado)
+    assert.equal((await stamps(business)).inactive_enqueued_on, "2031-06-16");
+  });
+
+  it("cada tipo lleva su propio marcador", async () => {
+    const business = await newBusiness("pro", { birthday_on: true, inactive_on: true });
+    await newContact(business, { birthday: "1990-06-15", last_visit_at: "2031-05-01T18:00:00Z" });
+    await enqueueBirthdays(typed, NOON, LOG);
+    assert.deepEqual(await stamps(business), { birthday_enqueued_on: "2031-06-15", inactive_enqueued_on: null });
+    const counter = enqueueCounter(business);
+    await enqueueInactive(counter.client, NOON, LOG);
+    assert.equal(counter.calls(), 1);
+  });
+
+  it("si algún contacto no se pudo encolar el negocio no se marca y se rehace en la siguiente corrida", async () => {
+    const business = await newBusiness("pro", { birthday_on: true });
+    const ok = await newContact(business, { birthday: "1990-06-15" });
+    const bad = await newContact(business, { birthday: "1990-06-15" });
+    const broken = rpcWrapper((fn, args) =>
+      fn === "pro_enqueue_message" && args.p_contact_id === bad
+        ? Promise.resolve({ data: null, error: { code: "XX000", message: "boom" } })
+        : undefined,
+    );
+    const original = console.error;
+    console.error = () => {};
+    try {
+      await enqueueBirthdays(broken, NOON, LOG);
+    } finally {
+      console.error = original;
+    }
+    assert.equal((await stamps(business)).birthday_enqueued_on, null);
+    assert.equal((await outboxFor(ok)).length, 1);
+    assert.deepEqual(await outboxFor(bad), []);
+
+    await enqueueBirthdays(typed, NOON, LOG);
+    assert.equal((await outboxFor(bad)).length, 1);
+    assert.equal((await stamps(business)).birthday_enqueued_on, "2031-06-15");
+  });
+
+  for (const kind of ["birthday", "inactive"] as const) {
+    it(`${kind}: al pasar el límite de tiempo termina el negocio en curso, deja el siguiente sin marcar y una llamada posterior lo termina`, async () => {
+      const settings = kind === "birthday" ? { birthday_on: true } : { inactive_on: true };
+      const contactData = kind === "birthday" ? { birthday: "1990-06-15" } : { last_visit_at: "2031-05-01T18:00:00Z" };
+      const a = await newBusiness("pro", settings);
+      const b = await newBusiness("pro", settings);
+      const contactA = await newContact(a, contactData);
+      const contactB = await newContact(b, contactData);
+      const column = kind === "birthday" ? "birthday_enqueued_on" : "inactive_enqueued_on";
+
+      let clockNow = 1_000;
+      const deadline = 5_000;
+      let armed = true;
+      const client = rpcWrapper((fn, args) => {
+        if (armed && fn === "pro_enqueue_message" && (args.p_business_id === a || args.p_business_id === b)) {
+          armed = false;
+          clockNow = deadline + 1; // el límite se cumple durante el primer negocio
+        }
+        return undefined;
+      });
+      const run = () => {
+        const opts = { mode: "log" as const, deadline, clock: () => clockNow };
+        return kind === "birthday" ? enqueueBirthdays(client, NOON, opts) : enqueueInactive(client, NOON, opts);
+      };
+
+      assert.ok((await run()) >= 1);
+      const [stampA, stampB] = [(await stamps(a))[column], (await stamps(b))[column]];
+      assert.deepEqual([stampA, stampB].filter(Boolean), ["2031-06-15"], "exactamente un negocio marcado");
+      const [doneContact, pendingContact, pendingBusiness] = stampA ? [contactA, contactB, b] : [contactB, contactA, a];
+      assert.equal((await outboxFor(doneContact)).length, 1);
+      assert.deepEqual(await outboxFor(pendingContact), []);
+
+      clockNow = 1_000;
+      assert.ok((await run()) >= 1);
+      assert.equal((await stamps(pendingBusiness))[column], "2031-06-15");
+      assert.equal((await outboxFor(pendingContact)).length, 1);
+    });
+  }
+
+  it("con el límite ya vencido al empezar no revisa nada", async () => {
+    const business = await newBusiness("pro", { birthday_on: true });
+    const contact = await newContact(business, { birthday: "1990-06-15" });
+    assert.equal(await enqueueBirthdays(typed, NOON, { mode: "log", deadline: 100, clock: () => 200 }), 0);
+    assert.deepEqual(await outboxFor(contact), []);
+    assert.equal((await stamps(business)).birthday_enqueued_on, null);
+  });
+});
+
+describe("enqueueInactive: solo entre 30 y 60 días", () => {
+  const daysBefore = (days: number, extraMs = 0) => new Date(NOON.getTime() - days * 86_400_000 + extraMs).toISOString();
+
+  it("59 días entra, 61 días no, exactamente 30 días entra; exactamente 60 días no", async () => {
+    const business = await newBusiness("pro", { inactive_on: true });
+    const d59 = await newContact(business, { last_visit_at: daysBefore(59) });
+    const d61 = await newContact(business, { last_visit_at: daysBefore(61) });
+    const d30 = await newContact(business, { last_visit_at: daysBefore(30) });
+    const d60 = await newContact(business, { last_visit_at: daysBefore(60) });
+    const d29 = await newContact(business, { last_visit_at: daysBefore(29) });
+    const d60less = await newContact(business, { last_visit_at: daysBefore(60, 1_000) }); // un segundo menos de 60 días
+
+    await enqueueInactive(typed, NOON, LOG);
+
+    assert.equal((await outboxFor(d59)).length, 1);
+    assert.equal((await outboxFor(d30)).length, 1);
+    assert.equal((await outboxFor(d60less)).length, 1);
+    assert.deepEqual(await outboxFor(d61), []);
+    assert.deepEqual(await outboxFor(d60), []);
+    assert.deepEqual(await outboxFor(d29), []);
+  });
+});
+
+describe("ciclo de vida de las campañas", () => {
+  it("si algún contacto falla, la campaña sigue en queued con el conteo de lo encolado (no vuelve a scheduled)", async () => {
+    const business = await newBusiness("pro", null);
+    const contacts = [await newContact(business), await newContact(business), await newContact(business)];
+    const campaign = await newCampaign(business, "todos");
+    const broken = rpcWrapper((fn, args) =>
+      fn === "pro_enqueue_message" && args.p_contact_id === contacts[1]
+        ? Promise.resolve({ data: null, error: { code: "XX000", message: "boom Ana" } })
+        : undefined,
+    );
+    const logged: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void logged.push(JSON.stringify(args));
+    try {
+      assert.equal(await enqueueDueCampaigns(broken, NOON, LOG), 2);
+    } finally {
+      console.error = original;
+    }
+
+    assert.deepEqual(await campaignRow(campaign), { status: "queued", recipients_count: 2 });
+    assert.ok(logged.length >= 1);
+    assert.ok(!logged.some((line) => line.includes("Ana") || contacts.some((id) => line.includes(id))));
+  });
+
+  it("si la expansión falla antes de procesar a nadie, vuelve a scheduled y el error original se registra", async () => {
+    const business = await newBusiness("pro", null);
+    await newContact(business);
+    const campaign = await newCampaign(business, "todos");
+    const logged: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void logged.push(JSON.stringify(args));
+    try {
+      assert.equal(await enqueueDueCampaigns(failingTable("contacts"), NOON, LOG), 0);
+    } finally {
+      console.error = original;
+    }
+    assert.deepEqual(await campaignRow(campaign), { status: "scheduled", recipients_count: null });
+    assert.ok(logged.some((line) => line.includes("enqueue contacts falló")));
+  });
+
+  it("si además falla el regreso a scheduled, se registra y no se enmascara el error original", async () => {
+    const business = await newBusiness("pro", null);
+    await newContact(business);
+    const campaign = await newCampaign(business, "todos");
+    const client = failingTable("campaigns", (values) => values.status === "scheduled");
+    // contacts también falla: hace falta un segundo envoltorio sobre el primero.
+    const both = new Proxy(client, {
+      get(target, prop, receiver) {
+        if (prop !== "from") return Reflect.get(target, prop, receiver);
+        return (name: string) => (name === "contacts" ? failingChain() : (target.from as (n: string) => unknown).call(target, name));
+      },
+    });
+    const logged: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void logged.push(JSON.stringify(args));
+    try {
+      assert.equal(await enqueueDueCampaigns(both, NOON, LOG), 0);
+    } finally {
+      console.error = original;
+    }
+    assert.ok(logged.some((line) => line.includes("enqueue contacts falló")), "falta el error original");
+    assert.ok(logged.some((line) => line.includes("regresar la campaña")), "falta el error del regreso");
+    assert.equal((await campaignRow(campaign)).status, "queued");
+  });
+
+  it("una campaña atorada en queued sin conteo se rescata pasados 15 minutos, no antes", async () => {
+    const business = await newBusiness("pro", null);
+    const contact = await newContact(business);
+    const fresh = await newCampaign(business, "todos", { status: "queued", scheduled_for: new Date(NOON.getTime() - 10 * 60_000).toISOString() });
+    const stranded = await newCampaign(business, "todos", { status: "queued", scheduled_for: new Date(NOON.getTime() - 16 * 60_000).toISOString() });
+
+    await enqueueDueCampaigns(typed, NOON, LOG);
+
+    assert.deepEqual(await campaignRow(fresh), { status: "queued", recipients_count: null });
+    assert.deepEqual(await campaignRow(stranded), { status: "queued", recipients_count: 1 });
+    const rows = await outboxOfBusiness(business);
+    assert.deepEqual(rows.map((r) => r.dedupe_key), [`campaign:${stranded}:${contact}`]);
+  });
+
+  it("una campaña queued con conteo no se rescata", async () => {
+    const business = await newBusiness("pro", null);
+    await newContact(business);
+    const done = await newCampaign(business, "todos", {
+      status: "queued",
+      recipients_count: 0,
+      scheduled_for: new Date(NOON.getTime() - 3_600_000).toISOString(),
+    });
+    await enqueueDueCampaigns(typed, NOON, LOG);
+    assert.deepEqual(await campaignRow(done), { status: "queued", recipients_count: 0 });
+    assert.deepEqual(await outboxOfBusiness(business), []);
+  });
+
+  it("completeCampaigns pasa a sent solo cuando el último renglón ya es terminal", async () => {
+    const business = await newBusiness("pro", null);
+    await newContact(business);
+    await newContact(business);
+    const campaign = await newCampaign(business, "todos");
+    await enqueueDueCampaigns(typed, NOON, LOG);
+    const rows = await outboxOfBusiness(business);
+    assert.equal(rows.length, 2);
+
+    assert.equal(await completeCampaigns(typed, NOON), 0);
+    assert.equal((await campaignRow(campaign)).status, "queued");
+
+    await db.from("outbox_messages").update({ status: "sent", sent_at: NOON.toISOString() }).eq("id", rows[0].id);
+    await db.from("outbox_messages").update({ status: "sending", claimed_at: NOON.toISOString() }).eq("id", rows[1].id);
+    assert.equal(await completeCampaigns(typed, NOON), 0);
+    assert.equal((await campaignRow(campaign)).status, "queued");
+
+    await db.from("outbox_messages").update({ status: "queued", claimed_at: null }).eq("id", rows[1].id);
+    assert.equal(await completeCampaigns(typed, NOON), 0);
+
+    await db.from("outbox_messages").update({ status: "skipped", skip_reason: "disabled" }).eq("id", rows[1].id);
+    assert.ok((await completeCampaigns(typed, NOON)) >= 1);
+    assert.deepEqual(await campaignRow(campaign), { status: "sent", recipients_count: 2 });
+    assert.equal(await completeCampaigns(typed, NOON), 0);
+  });
+
+  it("una campaña sin conteo (aún expandiéndose) o ya cancelada no se completa", async () => {
+    const business = await newBusiness("pro", null);
+    const expanding = await newCampaign(business, "todos", { status: "queued", recipients_count: null });
+    const cancelled = await newCampaign(business, "todos", { status: "cancelled", recipients_count: 0 });
+    await completeCampaigns(typed, NOON);
+    assert.equal((await campaignRow(expanding)).status, "queued");
+    assert.equal((await campaignRow(cancelled)).status, "cancelled");
+  });
+
+  it("una campaña sin destinatarios elegibles queda sent con recipients_count = 0", async () => {
+    const business = await newBusiness("pro", null);
+    await newContact(business, { opt_in: false });
+    const campaign = await newCampaign(business, "frecuentes");
+
+    await enqueueDueCampaigns(typed, NOON, LOG);
+    assert.deepEqual(await campaignRow(campaign), { status: "queued", recipients_count: 0 });
+    assert.ok((await completeCampaigns(typed, NOON)) >= 1);
+    assert.deepEqual(await campaignRow(campaign), { status: "sent", recipients_count: 0 });
+  });
+
+  it("con el límite ya vencido no expande ninguna campaña", async () => {
+    const business = await newBusiness("pro", null);
+    await newContact(business);
+    const campaign = await newCampaign(business, "todos");
+    assert.equal(await enqueueDueCampaigns(typed, NOON, { mode: "log", deadline: 100, clock: () => 200 }), 0);
+    assert.deepEqual(await campaignRow(campaign), { status: "scheduled", recipients_count: null });
+  });
+});
+
+describe("segmentos de campaña = segmentos de la base de clientes", () => {
+  it("los destinatarios de cada segmento son exactamente los contactos con consentimiento que segmentOf incluye en él", async () => {
+    const business = await newBusiness("pro", null);
+    const specs: { visit_count: number; last_visit_at: string; birthday: string | null; opt_in?: boolean; opted_out_at?: string }[] = [
+      { visit_count: 1, last_visit_at: "2031-06-10T18:00:00Z", birthday: null },
+      { visit_count: 2, last_visit_at: "2031-06-10T18:00:00Z", birthday: "1990-06-30" },
+      { visit_count: 1, last_visit_at: "2031-05-16T18:00:00Z", birthday: "1990-05-15" }, // exactamente 30 días
+      { visit_count: 1, last_visit_at: "2031-05-16T18:00:01Z", birthday: "1992-06-01" }, // un segundo menos
+      { visit_count: 5, last_visit_at: "2029-01-01T18:00:00Z", birthday: "1990-07-01" }, // muy inactivo
+      { visit_count: 2, last_visit_at: "2031-05-20T18:00:00Z", birthday: "1988-06-15" },
+      { visit_count: 0, last_visit_at: "2031-04-01T18:00:00Z", birthday: "1992-02-29" },
+      { visit_count: 9, last_visit_at: "2029-01-01T18:00:00Z", birthday: "1990-06-02", opt_in: false },
+      { visit_count: 9, last_visit_at: "2029-01-01T18:00:00Z", birthday: "1990-06-03", opted_out_at: NOON.toISOString() },
+    ];
+    const contacts: { id: string; spec: (typeof specs)[number] }[] = [];
+    for (const spec of specs) contacts.push({ id: await newContact(business, spec), spec });
+
+    const segments: ContactSegment[] = ["todos", "frecuentes", "inactivos", "cumple-mes"];
+    const campaigns = new Map<ContactSegment, string>();
+    for (const segment of segments) campaigns.set(segment, await newCampaign(business, segment));
+
+    await enqueueDueCampaigns(typed, NOON, LOG);
+
+    const rows = await outboxOfBusiness(business);
+    for (const segment of segments) {
+      const campaign = campaigns.get(segment) as string;
+      const got = rows.filter((r) => r.campaign_id === campaign).map((r) => r.dedupe_key).sort();
+      const want = contacts
+        .filter(({ spec }) => spec.opt_in !== false && !spec.opted_out_at)
+        .filter(({ spec }) =>
+          segmentOf({ visitCount: spec.visit_count, lastVisitAt: spec.last_visit_at, birthday: spec.birthday }, NOON).includes(segment),
+        )
+        .map(({ id }) => `campaign:${campaign}:${id}`)
+        .sort();
+      assert.deepEqual(got, want, `segmento ${segment}`);
+    }
+  });
+});
 
 describe("canEnqueue", () => {
   const on = { welcome_on: true, birthday_on: true, inactive_on: true };
@@ -231,8 +645,11 @@ describe("enqueueBirthdays", () => {
     await enqueueBirthdays(typed, new Date("2031-03-01T18:00:00Z"), LOG);
     assert.deepEqual(await outboxFor(leapling), []);
 
+    // Un negocio ya revisado en un día posterior no se revisa con un reloj anterior: otro negocio.
+    const business1b = await newBusiness("pro", { birthday_on: true });
+    const leapling1b = await newContact(business1b, { birthday: "1992-02-29" });
     await enqueueBirthdays(typed, new Date("2031-02-28T18:00:00Z"), LOG);
-    assert.equal((await outboxFor(leapling)).length, 1);
+    assert.equal((await outboxFor(leapling1b)).length, 1);
 
     const business2 = await newBusiness("pro", { birthday_on: true });
     const leapling2 = await newContact(business2, { birthday: "1992-02-29" });
@@ -289,7 +706,7 @@ describe("enqueueInactive", () => {
   it("avisa a quien lleva 30 días o más sin visitar, con la fecha de su última visita en la clave", async () => {
     const business = await newBusiness("pro", { inactive_on: true });
     const exactly30 = await newContact(business, { last_visit_at: day("2031-05-16T18:00:00Z") });
-    const lapsed = await newContact(business, { last_visit_at: "2031-04-02T03:00:00Z" }); // 1 abr en México
+    const lapsed = await newContact(business, { last_visit_at: "2031-05-02T03:00:00Z" }); // 1 may en México (45 días)
     const recent = await newContact(business, { last_visit_at: day("2031-06-10T18:00:00Z") });
     const justUnder = await newContact(business, { last_visit_at: day("2031-05-16T18:00:01Z") });
 
@@ -299,7 +716,7 @@ describe("enqueueInactive", () => {
     assert.equal(row.kind, "inactive");
     assert.equal(row.template_name, "taplytap_te_extranamos");
     assert.deepEqual(row.template_params, ["Ana", "Cafe Sol"]);
-    assert.equal(row.dedupe_key, `inactive:${lapsed}:2031-04-01`);
+    assert.equal(row.dedupe_key, `inactive:${lapsed}:2031-05-01`);
     assert.equal(new Date(row.scheduled_for).getTime(), NOON.getTime());
     assert.equal((await outboxFor(exactly30)).length, 1);
     assert.deepEqual(await outboxFor(recent), []);
@@ -308,19 +725,19 @@ describe("enqueueInactive", () => {
 
   it("fuera de 10:00 a 19:00 en México lo deja para el siguiente 10:00", async () => {
     const business = await newBusiness("pro", { inactive_on: true });
-    const contact = await newContact(business, { last_visit_at: "2031-03-01T18:00:00Z" });
+    const contact = await newContact(business, { last_visit_at: "2031-05-10T18:00:00Z" });
 
     await enqueueInactive(typed, new Date("2031-06-15T03:00:00Z"), LOG); // 21:00 del 14 jun en México
     assert.equal(new Date((await outboxFor(contact))[0].scheduled_for).getTime(), new Date("2031-06-15T16:00:00Z").getTime());
 
     const business2 = await newBusiness("pro", { inactive_on: true });
-    const contact2 = await newContact(business2, { last_visit_at: "2031-03-01T18:00:00Z" });
+    const contact2 = await newContact(business2, { last_visit_at: "2031-05-10T18:00:00Z" });
     await enqueueInactive(typed, new Date("2031-06-15T10:00:00Z"), LOG); // 04:00 del 15 jun en México
     assert.equal(new Date((await outboxFor(contact2))[0].scheduled_for).getTime(), new Date("2031-06-15T16:00:00Z").getTime());
   });
 
   it("no avisa sin plan, con el ajuste apagado, sin consentimiento ni a quien se dio de baja", async () => {
-    const old = { last_visit_at: "2031-01-01T18:00:00Z" };
+    const old = { last_visit_at: "2031-05-01T18:00:00Z" };
     const blocked: string[] = [];
     for (const [plan, settings] of [
       [null, { inactive_on: true }],
@@ -343,7 +760,7 @@ describe("enqueueInactive", () => {
 
   it("dos llamadas no duplican; si vuelve a visitar y se vuelve inactivo, recibe otro con otra clave", async () => {
     const business = await newBusiness("pro", { inactive_on: true });
-    const contact = await newContact(business, { last_visit_at: "2031-03-01T18:00:00Z" });
+    const contact = await newContact(business, { last_visit_at: "2031-05-01T18:00:00Z" });
 
     assert.ok((await enqueueInactive(typed, NOON, LOG)) >= 1);
     assert.equal(await enqueueInactive(typed, NOON, LOG), 0);
@@ -357,7 +774,7 @@ describe("enqueueInactive", () => {
 
     const rows = await outboxFor(contact);
     assert.equal(rows.length, 2);
-    assert.deepEqual(rows.map((r) => r.dedupe_key).sort(), [`inactive:${contact}:2031-03-01`, `inactive:${contact}:2031-06-20`]);
+    assert.deepEqual(rows.map((r) => r.dedupe_key).sort(), [`inactive:${contact}:2031-05-01`, `inactive:${contact}:2031-06-20`]);
   });
 });
 
@@ -522,11 +939,44 @@ describe("bienvenida al registrarse", () => {
   });
 });
 
+describe("bienvenida lenta", () => {
+  it("si encolar nunca responde, el registro termina bien en menos de ~2 s", async () => {
+    const owner = await createUser(db);
+    userIds.push(owner);
+    const code = await createPlate(db, owner);
+    const { data, error } = await db.rpc("pro_set_plate_mode", { p_user_id: owner, p_code: code, p_mode: "capture" });
+    assert.equal(error, null);
+    const businessId = (data as { business_id: string }[])[0].business_id;
+    await db.from("benefits").insert({ business_id: businessId, kind: "wifi", title: "WiFi", value: "clave" });
+    await db.from("businesses").update({ plan: "pro" }).eq("id", businessId);
+    await db.from("message_settings").insert({ business_id: businessId, welcome_on: true });
+
+    const hanging = rpcWrapper((fn) => (fn === "pro_enqueue_message" ? new Promise(() => {}) : undefined));
+    process.env.PRO_MESSAGING_MODE = "log";
+    const logged: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void logged.push(JSON.stringify(args));
+    const startedAt = Date.now();
+    let result;
+    try {
+      result = await registerContact(hanging, code, { name: "Ana Prueba", whatsapp: randomWhatsapp(), email: null, birthday: null });
+    } finally {
+      console.error = original;
+      delete process.env.PRO_MESSAGING_MODE;
+    }
+
+    assert.ok(result.ok);
+    assert.ok(Date.now() - startedAt < 2500, "el registro esperó demasiado");
+    assert.ok(logged.length >= 1);
+    assert.ok(!logged.some((line) => line.includes("Ana")));
+  });
+});
+
 describe("runMessagesJob con encoladores", () => {
   it("encola cumpleaños, inactivos y campañas, y luego drena (modo log)", async () => {
     const business = await newBusiness("pro", { birthday_on: true, inactive_on: true });
     const birthday = await newContact(business, { birthday: "1990-06-15", last_visit_at: "2031-06-14T18:00:00Z" });
-    const lapsed = await newContact(business, { last_visit_at: "2031-03-01T18:00:00Z" });
+    const lapsed = await newContact(business, { last_visit_at: "2031-05-01T18:00:00Z" });
     await newCampaign(business, "inactivos");
 
     const env: Record<string, string | undefined> = { CRON_SECRET: "s3cret", PRO_CAPTURE_ENABLED: "true", PRO_MESSAGING_MODE: "log" };
@@ -543,6 +993,7 @@ describe("runMessagesJob con encoladores", () => {
     assert.equal(body.mode, "log");
     assert.ok(body.enqueued.birthdays >= 1 && body.enqueued.inactive >= 1 && body.enqueued.campaigns >= 1);
     assert.ok(body.drained.sent >= 3);
+    assert.equal(typeof (body as { campaignsCompleted?: unknown }).campaignsCompleted, "number");
     assert.equal((await outboxFor(birthday))[0].status, "sent");
     assert.equal((await outboxFor(lapsed)).length, 2); // aviso de inactivo + campaña
   });

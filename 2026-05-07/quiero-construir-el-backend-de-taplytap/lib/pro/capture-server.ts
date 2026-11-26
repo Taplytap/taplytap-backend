@@ -94,6 +94,31 @@ export async function getCapturePreview(db: Db, code: string): Promise<CapturePr
   }
 }
 
+const WELCOME_TIMEOUT_MS = 1500;
+
+// Encola la bienvenida sin retener al cliente: si tarda más de 1500 ms o falla, se registra (sin datos
+// personales) y el registro sigue siendo exitoso. Una bienvenida perdida no se reintenta.
+async function queueWelcome(db: Db, businessId: string, contactId: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), WELCOME_TIMEOUT_MS);
+  });
+  const work = enqueueWelcome(db, { businessId, contactId, now: new Date() }).then(
+    () => "done" as const,
+    (welcomeError: unknown) => {
+      logServerError("pro/capture-server registerContact welcome", welcomeError);
+      return "error" as const;
+    },
+  );
+  try {
+    if ((await Promise.race([work, timeout])) === "timeout") {
+      logServerError("pro/capture-server registerContact welcome", new Error(`la bienvenida tardó más de ${WELCOME_TIMEOUT_MS} ms`));
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function registerContact(
   db: Db,
   code: string,
@@ -116,14 +141,8 @@ export async function registerContact(
     const row = rows?.[0];
     if (!row) return { ok: false, reason: "not_found" };
 
-    // Mensaje de bienvenida solo para un contacto nuevo. Un fallo aquí nunca cambia el registro.
-    if (row.is_new) {
-      try {
-        await enqueueWelcome(db, { businessId: row.business_id, contactId: row.contact_id, now: new Date() });
-      } catch (welcomeError) {
-        logServerError("pro/capture-server registerContact welcome", welcomeError);
-      }
-    }
+    // Mensaje de bienvenida solo para un contacto nuevo. Un fallo o una demora aquí nunca cambia el registro.
+    if (row.is_new) await queueWelcome(db, row.business_id, row.contact_id);
     return { ok: true, contactId: row.contact_id, benefits };
   } catch (error) {
     return failed("registerContact", error);

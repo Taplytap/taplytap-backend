@@ -19,6 +19,7 @@ export type DrainSummary = {
 const DEFAULT_BUDGET_MS = 40_000;
 // Esperas entre intentos de pro_mark_sent (3 intentos en total): el envío ya ocurrió, no se debe perder el registro.
 const MARK_SENT_RETRY_DELAYS_MS = [100, 300];
+const MAX_RECONCILE_LINES = 20;
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -58,7 +59,9 @@ export async function drainOutbox(
 
   // Conteos de fallos de base: se registra una sola línea por corrida y nunca datos personales.
   let beginErrors = 0;
-  let markSentErrors = 0;
+  // Envíos ya hechos cuyo registro no se pudo guardar: se anotan (id del renglón e id del proveedor, que no
+  // son datos personales) para conciliarlos a mano.
+  const unrecorded: { id: string; provider: string | null }[] = [];
   let senderThrows = 0;
   let lastThrowName = "";
 
@@ -140,7 +143,7 @@ export async function drainOutbox(
     if (result.ok) {
       const marked = await markSent(row.id, result.providerMessageId);
       if (marked === null) {
-        markSentErrors += 1;
+        unrecorded.push({ id: row.id, provider: result.providerMessageId });
         summary.errored += 1;
       } else if (marked) summary.sent += 1;
     } else {
@@ -149,8 +152,14 @@ export async function drainOutbox(
   }
 
   if (beginErrors > 0) logServerError("drainOutbox pro_begin_send", new Error(`pro_begin_send falló en ${beginErrors} renglones`));
-  if (markSentErrors > 0) {
-    logServerError("drainOutbox pro_mark_sent", new Error(`pro_mark_sent falló tras 3 intentos en ${markSentErrors} renglones ya enviados`));
+  for (const item of unrecorded.slice(0, MAX_RECONCILE_LINES)) {
+    logServerError(
+      "drainOutbox pro_mark_sent",
+      new Error(`pro_mark_sent falló tras 3 intentos; conciliar renglón ${item.id} proveedor ${item.provider ?? "sin id"}`),
+    );
+  }
+  if (unrecorded.length > MAX_RECONCILE_LINES) {
+    logServerError("drainOutbox pro_mark_sent", new Error(`pro_mark_sent falló tras 3 intentos en ${unrecorded.length} renglones ya enviados`));
   }
   if (senderThrows > 0) logServerError("drainOutbox sender", new Error(`el proveedor lanzó ${senderThrows} errores (último: ${lastThrowName})`));
 

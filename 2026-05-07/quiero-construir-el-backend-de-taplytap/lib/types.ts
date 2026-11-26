@@ -260,6 +260,8 @@ export type MessageSettings = {
   welcome_on: boolean;
   birthday_on: boolean;
   inactive_on: boolean;
+  birthday_enqueued_on: string | null;
+  inactive_enqueued_on: string | null;
   updated_at: string;
 };
 
@@ -657,6 +659,10 @@ export type Database = {
       pro_plan_cap: {
         Args: { p_plan: string | null };
         Returns: number;
+      };
+      pro_plan_allows: {
+        Args: { p_plan: string | null; p_kind: string };
+        Returns: boolean;
       };
       pro_enqueue_message: {
         Args: {

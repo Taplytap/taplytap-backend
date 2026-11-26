@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
+import { planAllows, type MessageKind } from "@/lib/pro/messaging";
 import { getPlans } from "@/lib/pro/plans";
 import { anonClient, createUser, randomId, randomWhatsapp, serviceClient } from "./helpers";
 
@@ -500,8 +501,9 @@ describe("pro_plan_cap", () => {
 describe("pro_begin_send", () => {
   const begin = (id: string) => db.rpc("pro_begin_send", { p_id: id, p_now: at(1) });
 
-  it("con el consentimiento y el plan vigentes devuelve el WhatsApp", async () => {
+  it("con el consentimiento, el plan y el ajuste vigentes devuelve el WhatsApp", async () => {
     const business = await newBusiness("pro");
+    await db.from("message_settings").insert({ business_id: business, welcome_on: true });
     const [contact] = await queueMany(business, 1);
     const [row] = await claim(10, 100);
     const { data, error } = await begin(row.id);
@@ -552,6 +554,131 @@ describe("pro_begin_send", () => {
     const same = await outboxFor(contact.id);
     assert.equal(same.status, "queued");
     assert.equal(same.skip_reason, null);
+  });
+});
+
+describe("pro_begin_send: lo que el dueño apaga o el plan ya no permite", () => {
+  const begin = (id: string) => db.rpc("pro_begin_send", { p_id: id, p_now: at(1) });
+  const ON = { welcome_on: true, birthday_on: true, inactive_on: true };
+
+  async function queueKind(
+    businessId: string,
+    kind: MessageKind,
+    campaignId: string | null = null,
+  ): Promise<{ contact: { id: string; whatsapp: string }; row: Row }> {
+    const contact = await newContact(businessId);
+    const { data, error } = await db.rpc("pro_enqueue_message", {
+      p_business_id: businessId,
+      p_contact_id: contact.id,
+      p_kind: kind,
+      p_campaign_id: campaignId,
+      p_template_name: "plantilla",
+      p_template_params: ["Ana"],
+      p_dedupe_key: randomId("k"),
+      p_scheduled_for: at(-5),
+    });
+    assert.equal(error, null, error?.message);
+    assert.equal(data, true);
+    const [row] = await claim(10, 100);
+    assert.equal(row.contact_id, contact.id);
+    return { contact, row };
+  }
+
+  async function newCampaignRow(businessId: string, status: string): Promise<string> {
+    const { data, error } = await db
+      .from("campaigns")
+      .insert({ business_id: businessId, segment: "todos", text: "Hola", status, scheduled_for: at(-10) })
+      .select("id")
+      .single();
+    assert.equal(error, null, error?.message);
+    return data?.id as string;
+  }
+
+  it("con el ajuste del tipo encendido se envía; apagado o sin renglón de ajustes: skipped / disabled", async () => {
+    for (const kind of ["welcome", "birthday", "inactive"] as const) {
+      const on = await newBusiness("pro");
+      await db.from("message_settings").insert({ business_id: on, ...ON });
+      const sent = await queueKind(on, kind);
+      assert.deepEqual((await begin(sent.row.id)).data, [{ whatsapp: sent.contact.whatsapp }], `${kind} encendido`);
+
+      for (const settings of [{ ...ON, [`${kind}_on`]: false }, null]) {
+        const business = await newBusiness("pro");
+        if (settings) await db.from("message_settings").insert({ business_id: business, ...settings });
+        const { contact, row } = await queueKind(business, kind);
+        assert.deepEqual((await begin(row.id)).data, [], `${kind} ${settings ? "apagado" : "sin ajustes"}`);
+        const after = await outboxFor(contact.id);
+        assert.equal(after.status, "skipped");
+        assert.equal(after.skip_reason, "disabled");
+      }
+    }
+  });
+
+  it("un ajuste apagado de otro tipo no detiene este tipo", async () => {
+    const business = await newBusiness("pro");
+    await db.from("message_settings").insert({ business_id: business, welcome_on: false, birthday_on: true, inactive_on: false });
+    const { contact, row } = await queueKind(business, "birthday");
+    assert.deepEqual((await begin(row.id)).data, [{ whatsapp: contact.whatsapp }]);
+  });
+
+  it("si el plan actual ya no permite el tipo (pro a básico): skipped / disabled; cumpleaños sigue permitido", async () => {
+    const business = await newBusiness("pro");
+    await db.from("message_settings").insert({ business_id: business, ...ON });
+    const welcome = await queueKind(business, "welcome");
+    await db.from("businesses").update({ plan: "basico" }).eq("id", business);
+    assert.deepEqual((await begin(welcome.row.id)).data, []);
+    const after = await outboxFor(welcome.contact.id);
+    assert.equal(after.status, "skipped");
+    assert.equal(after.skip_reason, "disabled");
+
+    const birthday = await queueKind(business, "birthday");
+    assert.deepEqual((await begin(birthday.row.id)).data, [{ whatsapp: birthday.contact.whatsapp }]);
+  });
+
+  it("una campaña cancelada después del claim: skipped / disabled; programada o en cola se envía", async () => {
+    const business = await newBusiness("pro");
+    const cancelled = await newCampaignRow(business, "cancelled");
+    const live = await newCampaignRow(business, "queued");
+
+    const stopped = await queueKind(business, "campaign", cancelled);
+    assert.deepEqual((await begin(stopped.row.id)).data, []);
+    const after = await outboxFor(stopped.contact.id);
+    assert.equal(after.status, "skipped");
+    assert.equal(after.skip_reason, "disabled");
+
+    const ok = await queueKind(business, "campaign", live);
+    assert.deepEqual((await begin(ok.row.id)).data, [{ whatsapp: ok.contact.whatsapp }]);
+  });
+
+  it("opted_out y no_plan conservan la prioridad sobre disabled", async () => {
+    const business = await newBusiness("pro"); // sin renglón de ajustes: también sería disabled
+    const optedOut = await queueKind(business, "welcome");
+    await db.from("contacts").update({ opted_out_at: at(0) }).eq("id", optedOut.contact.id);
+    await begin(optedOut.row.id);
+    assert.equal((await outboxFor(optedOut.contact.id)).skip_reason, "opted_out");
+
+    const noPlan = await queueKind(business, "welcome");
+    await db.from("businesses").update({ plan: null }).eq("id", business);
+    await begin(noPlan.row.id);
+    assert.equal((await outboxFor(noPlan.contact.id)).skip_reason, "no_plan");
+  });
+});
+
+describe("pro_plan_allows", () => {
+  it("coincide con planAllows de TypeScript para cada plan y tipo, incluido sin plan", async () => {
+    const kinds: MessageKind[] = ["welcome", "birthday", "inactive", "campaign"];
+    for (const plan of [null, "basico", "intermedio", "pro"] as const) {
+      for (const kind of kinds) {
+        const { data, error } = await db.rpc("pro_plan_allows", { p_plan: plan, p_kind: kind });
+        assert.equal(error, null, error?.message);
+        assert.equal(data, planAllows(plan, kind), `${plan} / ${kind}`);
+      }
+    }
+  });
+
+  it("un plan o un tipo desconocidos no permiten nada", async () => {
+    assert.equal((await db.rpc("pro_plan_allows", { p_plan: "otro", p_kind: "welcome" })).data, false);
+    assert.equal((await db.rpc("pro_plan_allows", { p_plan: "pro", p_kind: "otro" })).data, false);
+    assert.equal((await db.rpc("pro_plan_allows", { p_plan: "pro", p_kind: null })).data, false);
   });
 });
 

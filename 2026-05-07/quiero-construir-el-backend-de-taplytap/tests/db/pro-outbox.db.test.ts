@@ -47,6 +47,11 @@ async function newBusiness(): Promise<string> {
     .select("id")
     .single();
   assert.equal(error, null, error?.message);
+  // pro_begin_send respeta los ajustes del dueño: sin renglón de ajustes los avisos automáticos se omiten.
+  const { error: settingsError } = await db
+    .from("message_settings")
+    .insert({ business_id: data?.id, welcome_on: true, birthday_on: true, inactive_on: true });
+  assert.equal(settingsError, null, settingsError?.message);
   return data?.id as string;
 }
 
@@ -316,7 +321,7 @@ describe("drainOutbox", () => {
   it("si pro_mark_sent falla las 3 veces cuenta errored (no enviado) y registra solo un conteo", async () => {
     const business = await newBusiness();
     const item = await queueOne(business);
-    const sender = okSender();
+    const sender = recorder(() => ({ ok: true, providerMessageId: "wamid.fijo123" }));
     const wrapped = failing("pro_mark_sent", 99);
     const logged: string[] = [];
     const original = console.error;
@@ -333,6 +338,9 @@ describe("drainOutbox", () => {
     assert.equal(wrapped.calls(), 3);
     assert.ok(logged.length >= 1);
     assert.ok(!logged.some((line) => line.includes(item.whatsapp) || line.includes("boom")));
+    // Para conciliar a mano: el id del renglón y el id del proveedor (no son datos personales).
+    assert.ok(logged.some((line) => line.includes(item.outboxId) && line.includes("wamid.fijo123")), "falta el id del renglón y el del proveedor");
+    assert.ok(!logged.some((line) => line.includes("Ana") || line.includes(item.contactId)));
     // El renglón queda en sending: el SQL acepta un mark_sent tardío tras el requeue.
     assert.equal((await outboxByKey(item.key)).status, "sending");
   });

@@ -28,12 +28,18 @@ import type { Database, MessageSettings } from "@/lib/types";
 
 type Db = SupabaseClient<Database>;
 
-export type EnqueueOptions = { mode?: MessagingMode };
+// `deadline` es un instante (ms desde la época, medido con `clock`) a partir del cual el encolador
+// deja de empezar trabajo nuevo y devuelve lo que ya encoló; lo pendiente se retoma en la siguiente corrida.
+export type EnqueueOptions = { mode?: MessagingMode; deadline?: number; clock?: () => number };
 
 export const CAMPAIGN_RECIPIENT_CAP = 2000; // tope de destinatarios por campaña
 const CAMPAIGNS_PER_RUN = 50;
 const PAGE_SIZE = 500;
-const BUSINESS_PAGE = 200;
+const BUSINESS_PAGE = 100; // máximo de ids en cada .in("id", ids)
+const INACTIVE_MAX_DAYS = 60; // pasado este tiempo sin visitar, ya no se le avisa al contacto
+const DAY_MS = 86_400_000;
+const RESCUE_AFTER_MS = 15 * 60_000;
+const COMPLETE_PER_RUN = 200;
 const CONCURRENCY = 10;
 const SEND_HOUR_START = 10; // hora local (Ciudad de México) a la que se envían los avisos automáticos
 const SEND_HOUR_END = 19;
@@ -44,13 +50,24 @@ const SETTING_BY_KIND = {
   inactive: "inactive_on",
 } as const;
 
+// Columna donde se guarda el último día (México) en que se revisó cada tipo para un negocio.
+const MARKER_BY_KIND = {
+  birthday: "birthday_enqueued_on",
+  inactive: "inactive_enqueued_on",
+} as const;
+
 type AutoKind = keyof typeof SETTING_BY_KIND;
+type ScanKind = keyof typeof MARKER_BY_KIND;
 type BusinessRow = { id: string; name: string; plan: PlanId | null };
 type SettingsRow = Pick<MessageSettings, "welcome_on" | "birthday_on" | "inactive_on">;
 type ContactRow = { id: string; name: string; birthday: string | null; last_visit_at: string; visit_count: number };
 
 function isOff(opts?: EnqueueOptions): boolean {
   return (opts?.mode ?? messagingMode(process.env)) === "off";
+}
+
+function pastDeadline(opts?: EnqueueOptions): boolean {
+  return opts?.deadline !== undefined && (opts.clock ?? Date.now)() >= opts.deadline;
 }
 
 // ÚNICO lugar donde se decide si un tipo de mensaje puede encolarse para un negocio: el plan lo
@@ -96,6 +113,12 @@ function inactiveSchedule(now: Date): Date {
   return mxLocalHour(target.year, target.month, target.day, SEND_HOUR_START);
 }
 
+// Fecha calendario (AAAA-MM-DD) de `date` en Ciudad de México.
+function mxDay(date: Date): string {
+  const { year, month, day } = zonedParts(date, MX_TIME_ZONE);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
 function nextDay(year: number, month: number, day: number): { year: number; month: number; day: number } {
   const next = new Date(Date.UTC(year, month - 1, day + 1));
   return { year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate() };
@@ -108,12 +131,21 @@ function fail(where: string, error: unknown): never {
   throw new Error(`enqueue ${where} falló`);
 }
 
-// Negocios con el ajuste del tipo encendido y plan que lo permite, por páginas (clave: business_id).
-async function* eligibleBusinesses(db: Db, kind: AutoKind): AsyncGenerator<BusinessRow[]> {
+// Negocios con el ajuste del tipo encendido, plan que lo permite y sin revisar hoy (marcador nulo o
+// anterior a `today`), por páginas (clave: business_id). Se detiene si `stop()` se cumple.
+async function* eligibleBusinesses(db: Db, kind: ScanKind, today: string, stop: () => boolean): AsyncGenerator<BusinessRow[]> {
   const column = SETTING_BY_KIND[kind];
+  const marker = MARKER_BY_KIND[kind];
   let after = "";
   for (;;) {
-    let query = db.from("message_settings").select("business_id, welcome_on, birthday_on, inactive_on").eq(column, true).order("business_id", { ascending: true }).limit(BUSINESS_PAGE);
+    if (stop()) return;
+    let query = db
+      .from("message_settings")
+      .select("business_id, welcome_on, birthday_on, inactive_on")
+      .eq(column, true)
+      .or(`${marker}.is.null,${marker}.lt.${today}`)
+      .order("business_id", { ascending: true })
+      .limit(BUSINESS_PAGE);
     if (after) query = query.gt("business_id", after);
     const { data: settings, error } = await query;
     if (error) fail("settings", error);
@@ -124,13 +156,15 @@ async function* eligibleBusinesses(db: Db, kind: AutoKind): AsyncGenerator<Busin
 
     const { data: businesses, error: businessError } = await db.from("businesses").select("id, name, plan").in("id", ids);
     if (businessError) fail("businesses", businessError);
-    const eligible = (businesses ?? []).filter((b) => canEnqueue(b, byBusiness.get(b.id) ?? null, kind));
+    const eligible = (businesses ?? [])
+      .filter((b) => canEnqueue(b, byBusiness.get(b.id) ?? null, kind))
+      .sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
     if (eligible.length > 0) yield eligible;
     if (ids.length < BUSINESS_PAGE) return;
   }
 }
 
-type ContactFilter = { inactiveBefore?: string; minVisits?: number; withBirthday?: boolean };
+type ContactFilter = { inactiveBefore?: string; inactiveAfter?: string; minVisits?: number; withBirthday?: boolean };
 
 // Contactos con consentimiento y sin baja de un negocio, por páginas (clave: id).
 async function* consentingContacts(db: Db, businessId: string, filter: ContactFilter): AsyncGenerator<ContactRow[]> {
@@ -146,6 +180,7 @@ async function* consentingContacts(db: Db, businessId: string, filter: ContactFi
       .limit(PAGE_SIZE);
     if (after) query = query.gt("id", after);
     if (filter.inactiveBefore) query = query.lte("last_visit_at", filter.inactiveBefore);
+    if (filter.inactiveAfter) query = query.gt("last_visit_at", filter.inactiveAfter);
     if (filter.minVisits) query = query.gte("visit_count", filter.minVisits);
     if (filter.withBirthday) query = query.not("birthday", "is", null);
     const { data, error } = await query;
@@ -239,68 +274,109 @@ export async function enqueueWelcome(
   });
 }
 
+// --- Revisión diaria por negocio (cumpleaños e inactivos) -------------------------------------
+
+type BusinessScan = { inserted: number; failed: number; complete: boolean };
+
+async function stampBusiness(db: Db, businessId: string, kind: ScanKind, today: string): Promise<void> {
+  const { error } = await db
+    .from("message_settings")
+    .update(kind === "birthday" ? { birthday_enqueued_on: today } : { inactive_enqueued_on: today })
+    .eq("business_id", businessId);
+  // Sin marca el negocio se rehace en la próxima corrida (las claves evitan duplicados): solo se registra el fallo.
+  if (error) logServerError(`pro/enqueue ${kind} marcador`, new Error(`no se pudo marcar el negocio (${error.code ?? "sin código"})`));
+}
+
+// Un negocio a la vez: se procesa completo, y solo entonces se marca el día. Un negocio interrumpido
+// por el límite de tiempo o con contactos que no se pudieron encolar conserva su marca anterior.
+async function scanDaily(
+  db: Db,
+  kind: ScanKind,
+  now: Date,
+  opts: EnqueueOptions | undefined,
+  scan: (business: BusinessRow, stop: () => boolean) => Promise<BusinessScan>,
+): Promise<number> {
+  const stop = () => pastDeadline(opts);
+  const today = mxDay(now);
+  let total = 0;
+  let failed = 0;
+
+  scanning: for await (const businesses of eligibleBusinesses(db, kind, today, stop)) {
+    for (const business of businesses) {
+      if (stop()) break scanning;
+      const result = await scan(business, stop);
+      total += result.inserted;
+      failed += result.failed;
+      if (!result.complete) break scanning;
+      if (result.failed === 0) await stampBusiness(db, business.id, kind, today);
+    }
+  }
+  reportFailures(kind, failed);
+  return total;
+}
+
 // --- Cumpleaños -------------------------------------------------------------------------------
 
 export async function enqueueBirthdays(db: Db, now: Date, opts?: EnqueueOptions): Promise<number> {
   if (isOff(opts)) return 0;
   const year = zonedParts(now, MX_TIME_ZONE).year;
   const scheduledFor = birthdaySchedule(now);
-  let total = 0;
-  let failed = 0;
 
-  for await (const businesses of eligibleBusinesses(db, "birthday")) {
-    for (const business of businesses) {
-      // El día y el mes no se filtran en PostgREST: se revisan por páginas, solo con cumpleaños capturado.
-      for await (const page of consentingContacts(db, business.id, { withBirthday: true })) {
-        const jobs: Job[] = page
-          .filter((contact) => isBirthdayToday(contact.birthday, now))
-          .map((contact) => ({
-            contactId: contact.id,
-            kind: "birthday" as const,
-            campaignId: null,
-            template: buildTemplate("birthday", { firstName: firstNameOf(contact.name), businessName: business.name }),
-            key: dedupeKey("birthday", { contactId: contact.id, year }),
-            scheduledFor,
-          }));
-        const result = await enqueueMany(db, business.id, jobs);
-        total += result.inserted;
-        failed += result.failed;
-      }
+  return scanDaily(db, "birthday", now, opts, async (business, stop) => {
+    let inserted = 0;
+    let failed = 0;
+    // El día y el mes no se filtran en PostgREST: se revisan por páginas, solo con cumpleaños capturado.
+    for await (const page of consentingContacts(db, business.id, { withBirthday: true })) {
+      if (stop()) return { inserted, failed, complete: false };
+      const jobs: Job[] = page
+        .filter((contact) => isBirthdayToday(contact.birthday, now))
+        .map((contact) => ({
+          contactId: contact.id,
+          kind: "birthday" as const,
+          campaignId: null,
+          template: buildTemplate("birthday", { firstName: firstNameOf(contact.name), businessName: business.name }),
+          key: dedupeKey("birthday", { contactId: contact.id, year }),
+          scheduledFor,
+        }));
+      const result = await enqueueMany(db, business.id, jobs);
+      inserted += result.inserted;
+      failed += result.failed;
     }
-  }
-  reportFailures("birthdays", failed);
-  return total;
+    return { inserted, failed, complete: true };
+  });
 }
 
 // --- Inactivos --------------------------------------------------------------------------------
 
+// Solo entre 30 y 60 días sin visitar: más allá, el aviso de "te extrañamos" ya no tiene sentido.
 export async function enqueueInactive(db: Db, now: Date, opts?: EnqueueOptions): Promise<number> {
   if (isOff(opts)) return 0;
-  const cutoff = inactiveCutoff(now).toISOString();
+  const filter: ContactFilter = {
+    inactiveBefore: inactiveCutoff(now).toISOString(),
+    inactiveAfter: new Date(now.getTime() - INACTIVE_MAX_DAYS * DAY_MS).toISOString(),
+  };
   const scheduledFor = inactiveSchedule(now);
-  let total = 0;
-  let failed = 0;
 
-  for await (const businesses of eligibleBusinesses(db, "inactive")) {
-    for (const business of businesses) {
-      for await (const page of consentingContacts(db, business.id, { inactiveBefore: cutoff })) {
-        const jobs: Job[] = page.map((contact) => ({
-          contactId: contact.id,
-          kind: "inactive" as const,
-          campaignId: null,
-          template: buildTemplate("inactive", { firstName: firstNameOf(contact.name), businessName: business.name }),
-          // Una vez por periodo de inactividad: la clave cambia solo cuando el contacto vuelve a visitar.
-          key: dedupeKey("inactive", { contactId: contact.id, lastVisitDate: shortDate(contact.last_visit_at) }),
-          scheduledFor,
-        }));
-        const result = await enqueueMany(db, business.id, jobs);
-        total += result.inserted;
-        failed += result.failed;
-      }
+  return scanDaily(db, "inactive", now, opts, async (business, stop) => {
+    let inserted = 0;
+    let failed = 0;
+    for await (const page of consentingContacts(db, business.id, filter)) {
+      if (stop()) return { inserted, failed, complete: false };
+      const jobs: Job[] = page.map((contact) => ({
+        contactId: contact.id,
+        kind: "inactive" as const,
+        campaignId: null,
+        template: buildTemplate("inactive", { firstName: firstNameOf(contact.name), businessName: business.name }),
+        // Una vez por periodo de inactividad: la clave cambia solo cuando el contacto vuelve a visitar.
+        key: dedupeKey("inactive", { contactId: contact.id, lastVisitDate: shortDate(contact.last_visit_at) }),
+        scheduledFor,
+      }));
+      const result = await enqueueMany(db, business.id, jobs);
+      inserted += result.inserted;
+      failed += result.failed;
     }
-  }
-  reportFailures("inactive", failed);
-  return total;
+    return { inserted, failed, complete: true };
+  });
 }
 
 // --- Campañas ---------------------------------------------------------------------------------
@@ -313,7 +389,19 @@ async function setCampaignStatus(db: Db, id: string, from: "scheduled" | "queued
   return (data ?? []).length > 0;
 }
 
-async function expandCampaign(db: Db, campaign: DueCampaign, business: BusinessRow, now: Date): Promise<number> {
+type Expansion = { processed: number; inserted: number; failed: number; interrupted: boolean };
+
+// Expande una campaña en renglones de la cola. `progress` se actualiza sobre la marcha para que quien
+// llama sepa, incluso si esto lanza un error, si ya se procesó algún destinatario.
+async function expandCampaign(
+  db: Db,
+  campaign: DueCampaign,
+  business: BusinessRow,
+  now: Date,
+  progress: Expansion,
+  stop: () => boolean,
+): Promise<void> {
+  // Mismas definiciones que segmentOf (lib/pro/contacts.ts): una prueba comprueba que no se separen.
   const filter: ContactFilter =
     campaign.segment === "frecuentes"
       ? { minVisits: 2 }
@@ -324,9 +412,11 @@ async function expandCampaign(db: Db, campaign: DueCampaign, business: BusinessR
           : {};
 
   let considered = 0;
-  let inserted = 0;
-  let failed = 0;
   for await (const page of consentingContacts(db, campaign.business_id, filter)) {
+    if (stop()) {
+      progress.interrupted = true;
+      return;
+    }
     const matching = page
       .filter((contact) => campaign.segment !== "cumple-mes" || isBirthdayThisMonth(contact.birthday, now))
       .slice(0, CAMPAIGN_RECIPIENT_CAP - considered);
@@ -344,16 +434,40 @@ async function expandCampaign(db: Db, campaign: DueCampaign, business: BusinessR
       scheduledFor: now,
     }));
     const result = await enqueueMany(db, campaign.business_id, jobs);
-    inserted += result.inserted;
-    failed += result.failed;
+    progress.processed += matching.length;
+    progress.inserted += result.inserted;
+    progress.failed += result.failed;
     if (considered >= CAMPAIGN_RECIPIENT_CAP) break;
   }
-  if (failed > 0) throw new Error(`no se pudieron encolar ${failed} mensajes de campaña`);
-  return inserted;
+}
+
+// Regreso a scheduled: va en su propio try/catch para no enmascarar nunca el error original.
+async function revertToScheduled(db: Db, id: string): Promise<void> {
+  try {
+    await setCampaignStatus(db, id, "queued", "scheduled");
+  } catch {
+    logServerError("pro/enqueue campaign", new Error("no se pudo regresar la campaña a scheduled"));
+  }
+}
+
+// Una campaña que quedó en queued sin conteo (la corrida murió a medias) vuelve a scheduled pasados
+// 15 minutos de su hora: se expande de nuevo y las claves únicas evitan duplicar mensajes.
+async function rescueStrandedCampaigns(db: Db, now: Date): Promise<void> {
+  const { error } = await db
+    .from("campaigns")
+    .update({ status: "scheduled" })
+    .eq("status", "queued")
+    .is("recipients_count", null)
+    .lt("scheduled_for", new Date(now.getTime() - RESCUE_AFTER_MS).toISOString());
+  if (error) logServerError("pro/enqueue campaign", new Error(`no se pudieron rescatar campañas atoradas (${error.code ?? "sin código"})`));
 }
 
 export async function enqueueDueCampaigns(db: Db, now: Date, opts?: EnqueueOptions): Promise<number> {
   if (isOff(opts)) return 0;
+  const stop = () => pastDeadline(opts);
+  if (stop()) return 0;
+
+  await rescueStrandedCampaigns(db, now);
 
   const { data, error } = await db
     .from("campaigns")
@@ -366,6 +480,9 @@ export async function enqueueDueCampaigns(db: Db, now: Date, opts?: EnqueueOptio
 
   let total = 0;
   for (const campaign of (data ?? []) as DueCampaign[]) {
+    if (stop()) break;
+    const progress: Expansion = { processed: 0, inserted: 0, failed: 0, interrupted: false };
+    let claimed = false;
     try {
       const { data: business, error: businessError } = await db
         .from("businesses")
@@ -390,25 +507,85 @@ export async function enqueueDueCampaigns(db: Db, now: Date, opts?: EnqueueOptio
 
       // Reclamo condicional: de dos corridas simultáneas solo una expande la campaña.
       if (!(await setCampaignStatus(db, campaign.id, "scheduled", "queued"))) continue;
+      claimed = true;
 
-      try {
-        const inserted = await expandCampaign(db, campaign, business as BusinessRow, now);
-        const { count, error: countError } = await db
-          .from("outbox_messages")
-          .select("id", { count: "exact", head: true })
-          .eq("campaign_id", campaign.id);
-        if (countError) fail("campaign count", countError);
-        const { error: updateError } = await db.from("campaigns").update({ recipients_count: count ?? inserted }).eq("id", campaign.id);
-        if (updateError) fail("campaign recipients", updateError);
-        total += inserted;
-      } catch (expandError) {
-        // La clave de cada mensaje es única: reintentar la campaña en la próxima corrida no duplica nada.
-        await setCampaignStatus(db, campaign.id, "queued", "scheduled");
-        throw expandError;
+      await expandCampaign(db, campaign, business as BusinessRow, now, progress, stop);
+      if (progress.interrupted) {
+        // Sin conteo la campaña se retoma sola: ya sea ahora (nada procesado) o por el rescate.
+        if (progress.processed === 0) await revertToScheduled(db, campaign.id);
+        break;
       }
+      if (progress.failed > 0) {
+        logServerError("pro/enqueue campaign", new Error(`no se pudieron encolar ${progress.failed} mensajes de campaña`));
+      }
+
+      // Con o sin fallos individuales la campaña sigue en queued: los renglones ya encolados se envían.
+      const { count, error: countError } = await db
+        .from("outbox_messages")
+        .select("id", { count: "exact", head: true })
+        .eq("campaign_id", campaign.id);
+      if (countError) fail("campaign count", countError);
+      const { error: updateError } = await db
+        .from("campaigns")
+        .update({ recipients_count: count ?? progress.inserted })
+        .eq("id", campaign.id);
+      if (updateError) fail("campaign recipients", updateError);
+      total += progress.inserted;
     } catch (campaignError) {
+      // Solo si no se alcanzó a procesar a nadie se devuelve a scheduled; si no, queda en queued
+      // sin conteo y el rescate la retoma.
+      if (claimed && progress.processed === 0) await revertToScheduled(db, campaign.id);
       logServerError("pro/enqueue campaign", campaignError);
     }
   }
   return total;
+}
+
+// Pasa a sent toda campaña en queued, con conteo, que ya no tiene mensajes en queued ni en sending.
+// Se revisa una por una (con límite de 1 fila) para no depender del tope de filas de PostgREST.
+export async function completeCampaigns(db: Db, now: Date): Promise<number> {
+  const { data, error } = await db
+    .from("campaigns")
+    .select("id")
+    .eq("status", "queued")
+    .not("recipients_count", "is", null)
+    .lte("scheduled_for", now.toISOString())
+    .order("scheduled_for", { ascending: true })
+    .limit(COMPLETE_PER_RUN);
+  if (error) fail("campaigns complete", error);
+
+  const idle: string[] = [];
+  const candidates = (data ?? []).map((row) => row.id);
+  for (let i = 0; i < candidates.length; i += CONCURRENCY) {
+    const batch = candidates.slice(i, i + CONCURRENCY);
+    const checks = await Promise.all(
+      batch.map(async (id) => {
+        const { data: pending, error: pendingError } = await db
+          .from("outbox_messages")
+          .select("id")
+          .eq("campaign_id", id)
+          .in("status", ["queued", "sending"])
+          .limit(1);
+        if (pendingError) fail("campaign pending", pendingError);
+        return (pending ?? []).length === 0;
+      }),
+    );
+    batch.forEach((id, index) => {
+      if (checks[index]) idle.push(id);
+    });
+  }
+
+  let completed = 0;
+  for (let i = 0; i < idle.length; i += BUSINESS_PAGE) {
+    const { data: updated, error: updateError } = await db
+      .from("campaigns")
+      .update({ status: "sent" })
+      .in("id", idle.slice(i, i + BUSINESS_PAGE))
+      .eq("status", "queued")
+      .not("recipients_count", "is", null)
+      .select("id");
+    if (updateError) fail("campaigns sent", updateError);
+    completed += (updated ?? []).length;
+  }
+  return completed;
 }

@@ -25,6 +25,11 @@ create table if not exists public.message_settings (
   updated_at timestamptz not null default now()
 );
 
+-- Día (hora de Ciudad de México) en que ya se revisaron los cumpleaños y los inactivos de cada negocio.
+alter table public.message_settings
+  add column if not exists birthday_enqueued_on date,
+  add column if not exists inactive_enqueued_on date;
+
 create table if not exists public.campaigns (
   id uuid primary key default gen_random_uuid(),
   business_id uuid not null references public.businesses(id) on delete cascade,
@@ -124,6 +129,23 @@ as $$
     when 'intermedio' then 400
     when 'pro' then 1000
     else 0
+  end;
+$$;
+
+-- Qué tipos de mensaje permite cada plan. Único lugar de SQL donde vive esta regla (el espejo en
+-- TypeScript es planAllows, y una prueba comprueba que coincidan): básico solo felicita; intermedio
+-- y pro envían los cuatro tipos; sin plan, nada.
+create or replace function public.pro_plan_allows(p_plan text, p_kind text)
+returns boolean
+language sql
+immutable
+set search_path = public
+as $$
+  select case p_plan
+    when 'basico' then coalesce(p_kind = 'birthday', false)
+    when 'intermedio' then coalesce(p_kind in ('welcome', 'birthday', 'inactive', 'campaign'), false)
+    when 'pro' then coalesce(p_kind in ('welcome', 'birthday', 'inactive', 'campaign'), false)
+    else false
   end;
 $$;
 
@@ -382,9 +404,11 @@ begin
 end;
 $$;
 
--- Última revisión antes de llamar al proveedor: el contacto sigue con consentimiento y el negocio
--- con plan. Devuelve el WhatsApp si todo sigue vigente; si no, y el renglón estaba en sending, lo
--- marca skipped. Cualquier otro estado: sin filas y sin cambios.
+-- Última revisión antes de llamar al proveedor. Devuelve el WhatsApp si todo sigue vigente; si no,
+-- y el renglón estaba en sending, lo marca skipped con la razón y no devuelve nada. Razones, en
+-- orden de prioridad: opted_out (sin consentimiento o dado de baja), no_plan (sin plan), disabled
+-- (el plan actual ya no permite ese tipo, el dueño apagó el ajuste de ese tipo o no tiene ajustes,
+-- o la campaña se canceló). Cualquier otro estado del renglón: sin filas y sin cambios.
 create or replace function public.pro_begin_send(p_id uuid, p_now timestamptz)
 returns table (whatsapp text)
 language plpgsql
@@ -394,6 +418,8 @@ as $$
 #variable_conflict use_column
 declare
   v_status text;
+  v_kind text;
+  v_campaign_id uuid;
   v_contact_id uuid;
   v_business_id uuid;
   v_opt_in boolean;
@@ -402,8 +428,8 @@ declare
   v_plan text;
   v_reason text;
 begin
-  select o.status, o.contact_id, o.business_id
-  into v_status, v_contact_id, v_business_id
+  select o.status, o.kind, o.campaign_id, o.contact_id, o.business_id
+  into v_status, v_kind, v_campaign_id, v_contact_id, v_business_id
   from public.outbox_messages o
   where o.id = p_id
   for update;
@@ -423,6 +449,24 @@ begin
     v_reason := 'opted_out';
   elsif pro_plan_cap(v_plan) <= 0 then
     v_reason := 'no_plan';
+  elsif not pro_plan_allows(v_plan, v_kind) then
+    v_reason := 'disabled';
+  elsif v_kind = 'welcome' and not coalesce(
+    (select s.welcome_on from public.message_settings s where s.business_id = v_business_id), false
+  ) then
+    v_reason := 'disabled';
+  elsif v_kind = 'birthday' and not coalesce(
+    (select s.birthday_on from public.message_settings s where s.business_id = v_business_id), false
+  ) then
+    v_reason := 'disabled';
+  elsif v_kind = 'inactive' and not coalesce(
+    (select s.inactive_on from public.message_settings s where s.business_id = v_business_id), false
+  ) then
+    v_reason := 'disabled';
+  elsif v_kind = 'campaign' and exists (
+    select 1 from public.campaigns cp where cp.id = v_campaign_id and cp.status = 'cancelled'
+  ) then
+    v_reason := 'disabled';
   end if;
 
   if v_reason is not null then
@@ -454,6 +498,7 @@ end;
 $$;
 
 revoke all on function public.pro_plan_cap(text) from public, anon, authenticated;
+revoke all on function public.pro_plan_allows(text, text) from public, anon, authenticated;
 revoke all on function public.pro_enqueue_message(uuid, uuid, text, uuid, text, jsonb, text, timestamptz) from public, anon, authenticated;
 revoke all on function public.pro_claim_outbox(int, int, timestamptz) from public, anon, authenticated;
 revoke all on function public.pro_mark_sent(uuid, text, timestamptz) from public, anon, authenticated;
@@ -462,6 +507,7 @@ revoke all on function public.pro_opt_out(uuid, text, timestamptz) from public, 
 revoke all on function public.pro_begin_send(uuid, timestamptz) from public, anon, authenticated;
 revoke all on function public.pro_release_claim(uuid) from public, anon, authenticated;
 grant execute on function public.pro_plan_cap(text) to service_role;
+grant execute on function public.pro_plan_allows(text, text) to service_role;
 grant execute on function public.pro_begin_send(uuid, timestamptz) to service_role;
 grant execute on function public.pro_release_claim(uuid) to service_role;
 grant execute on function public.pro_enqueue_message(uuid, uuid, text, uuid, text, jsonb, text, timestamptz) to service_role;
