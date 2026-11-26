@@ -1,0 +1,167 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { parseWebhook, verifySignature } from "@/lib/pro/whatsapp-webhook";
+
+const SECRET = "app-secret-de-prueba";
+const BODY = JSON.stringify({ object: "whatsapp_business_account", entry: [] });
+
+function sign(body: string, secret = SECRET): string {
+  return createHmac("sha256", secret).update(body).digest("hex");
+}
+
+test("firma válida", () => {
+  assert.equal(verifySignature(BODY, `sha256=${sign(BODY)}`, SECRET), true);
+});
+
+test("firma con hexadecimal en mayúsculas también es válida", () => {
+  assert.equal(verifySignature(BODY, `sha256=${sign(BODY).toUpperCase()}`, SECRET), true);
+});
+
+test("firma con otro secreto, cuerpo alterado, cabecera ausente o malformada", () => {
+  assert.equal(verifySignature(BODY, `sha256=${sign(BODY, "otro")}`, SECRET), false);
+  assert.equal(verifySignature(`${BODY} `, `sha256=${sign(BODY)}`, SECRET), false);
+  assert.equal(verifySignature(BODY, null, SECRET), false);
+  assert.equal(verifySignature(BODY, "", SECRET), false);
+  assert.equal(verifySignature(BODY, sign(BODY), SECRET), false); // sin prefijo
+  assert.equal(verifySignature(BODY, `sha1=${sign(BODY)}`, SECRET), false);
+  assert.equal(verifySignature(BODY, "sha256=", SECRET), false);
+  assert.equal(verifySignature(BODY, "sha256=zz", SECRET), false);
+  assert.equal(verifySignature(BODY, `sha256=${sign(BODY).slice(2)}`, SECRET), false); // corta
+  assert.equal(verifySignature(BODY, `sha256=${sign(BODY)}00`, SECRET), false); // larga
+  assert.equal(verifySignature(BODY, `sha256=${"g".repeat(64)}`, SECRET), false);
+  assert.equal(verifySignature(BODY, `sha256=${sign(BODY)}`, ""), false);
+});
+
+function payload(value: Record<string, unknown>) {
+  return { object: "whatsapp_business_account", entry: [{ id: "1", changes: [{ field: "messages", value }] }] };
+}
+
+test("carga realista: un texto y un estado", () => {
+  const parsed = parseWebhook(
+    payload({
+      messaging_product: "whatsapp",
+      metadata: { display_phone_number: "5215500000000", phone_number_id: "123" },
+      contacts: [{ profile: { name: "Ana Pérez" }, wa_id: "5213312345678" }],
+      messages: [
+        { from: "5213312345678", id: "wamid.IN1", timestamp: "1700000000", type: "text", text: { body: "BAJA" } },
+      ],
+      statuses: [
+        {
+          id: "wamid.OUT1",
+          status: "failed",
+          timestamp: "1700000001",
+          recipient_id: "5213312345678",
+          errors: [{ code: 131026, title: "Message undeliverable", message: "Teléfono 5213312345678", error_data: { details: "x" } }],
+        },
+      ],
+    }),
+  );
+  assert.deepEqual(parsed.inbound, [{ from: "3312345678", text: "BAJA", messageId: "wamid.IN1" }]);
+  assert.deepEqual(parsed.statuses, [
+    { providerMessageId: "wamid.OUT1", status: "failed", error: "Entrega fallida (code 131026)" },
+  ]);
+});
+
+test("estados sent, delivered y read; uno desconocido se ignora", () => {
+  const parsed = parseWebhook(
+    payload({
+      statuses: [
+        { id: "a", status: "sent" },
+        { id: "b", status: "delivered" },
+        { id: "c", status: "read" },
+        { id: "d", status: "deleted" },
+        { id: "", status: "read" },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    parsed.statuses.map((s) => [s.providerMessageId, s.status]),
+    [["a", "sent"], ["b", "delivered"], ["c", "read"]],
+  );
+});
+
+test("failed sin código usa un texto genérico; el código solo cuenta si es numérico", () => {
+  const parsed = parseWebhook(
+    payload({
+      statuses: [
+        { id: "a", status: "failed" },
+        { id: "b", status: "failed", errors: [{ code: "131026; DROP", title: "x" }] },
+      ],
+    }),
+  );
+  assert.deepEqual(parsed.statuses.map((s) => s.error), ["Entrega fallida", "Entrega fallida"]);
+});
+
+test("objeto vacío, basura y tipos raros no truenan", () => {
+  const empty = { inbound: [], statuses: [] };
+  for (const garbage of [{}, null, undefined, 5, "texto", [], [1, 2], { entry: "x" }, { entry: [null, 3, { changes: "x" }] }, { entry: [{ changes: [{ value: 7 }] }] }]) {
+    assert.deepEqual(parseWebhook(garbage), empty);
+  }
+  const weird = parseWebhook(
+    payload({
+      messages: [
+        null,
+        "x",
+        { from: 5, id: "w1", type: "text", text: { body: "hola" } },
+        { from: "5213312345678", id: 9, type: "text", text: { body: "hola" } },
+        { from: "5213312345678", id: "w2", type: "text", text: {} },
+        { from: "5213312345678", id: "w3", type: "text", text: { body: "   " } },
+        { from: "5213312345678", id: "w4", type: "image", image: { id: "z" } },
+        { from: "5213312345678", id: "w5", type: "reaction", reaction: { emoji: "x" } },
+      ],
+      statuses: [null, 1, { id: 3, status: "read" }, { id: "s", status: 4 }],
+    }),
+  );
+  assert.deepEqual(weird, empty);
+});
+
+test("botones e interactivos con texto cuentan como texto", () => {
+  const parsed = parseWebhook(
+    payload({
+      messages: [
+        { from: "523312345678", id: "b1", type: "button", button: { text: "Dar de baja", payload: "p" } },
+        { from: "523312345678", id: "i1", type: "interactive", interactive: { type: "button_reply", button_reply: { id: "1", title: "BAJA" } } },
+        { from: "523312345678", id: "i2", type: "interactive", interactive: { type: "list_reply", list_reply: { id: "1", title: "Stop" } } },
+        { from: "523312345678", id: "i3", type: "interactive", interactive: { type: "nfm_reply" } },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    parsed.inbound.map((m) => [m.messageId, m.text]),
+    [["b1", "Dar de baja"], ["i1", "BAJA"], ["i2", "Stop"]],
+  );
+});
+
+test("números: 521…, 52… y 10 dígitos se normalizan; los no mexicanos se descartan", () => {
+  const msg = (id: string, from: string) => ({ from, id, type: "text", text: { body: "hola" } });
+  const parsed = parseWebhook(
+    payload({
+      messages: [
+        msg("n1", "5213312345678"),
+        msg("n2", "523312345678"),
+        msg("n3", "3312345678"),
+        msg("n4", "14155551234"),
+        msg("n5", "+52 1 33 1234 5678"),
+        msg("n6", "abc"),
+      ],
+    }),
+  );
+  assert.deepEqual(
+    parsed.inbound.map((m) => [m.messageId, m.from]),
+    [["n1", "3312345678"], ["n2", "3312345678"], ["n3", "3312345678"], ["n5", "3312345678"]],
+  );
+});
+
+test("varias entradas y cambios se acumulan; el texto largo se recorta", () => {
+  const long = "a".repeat(5000);
+  const parsed = parseWebhook({
+    entry: [
+      { changes: [{ value: { messages: [{ from: "3312345678", id: "m1", type: "text", text: { body: long } }] } }] },
+      { changes: [{ value: { statuses: [{ id: "s1", status: "read" }] } }, { value: { messages: [{ from: "3312345679", id: "m2", type: "text", text: { body: "ok" } }] } }] },
+    ],
+  });
+  assert.equal(parsed.inbound.length, 2);
+  assert.equal(parsed.inbound[0].text.length, 1000);
+  assert.equal(parsed.statuses.length, 1);
+});

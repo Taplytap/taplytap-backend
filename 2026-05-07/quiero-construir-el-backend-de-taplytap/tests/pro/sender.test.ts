@@ -162,3 +162,56 @@ test("senderFromEnv según modo y credenciales", () => {
   );
   assert.notEqual(senderFromEnv(env({ ...base, PRO_MESSAGING_MODE: "whatsapp", ...creds })), null);
 });
+
+test("sendText envía texto libre sin vista previa de enlaces", async () => {
+  const calls: Call[] = [];
+  const result = await sender(fakeFetch(() => json(200, { messages: [{ id: "wamid.TXT" }] }), calls)).sendText!({
+    to: PHONE,
+    body: "Hola https://wa.me/523300000000",
+  });
+  assert.deepEqual(result, { ok: true, providerMessageId: "wamid.TXT" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://graph.facebook.com/v21.0/1234567890/messages");
+  assert.deepEqual(calls[0].init.headers, { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" });
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), {
+    messaging_product: "whatsapp",
+    to: "523312345678",
+    type: "text",
+    text: { body: "Hola https://wa.me/523300000000", preview_url: false },
+  });
+});
+
+test("sendText rechaza número o texto inválidos sin llamar a la red", async () => {
+  const calls: Call[] = [];
+  const s = sender(fakeFetch(() => json(200, {}), calls));
+  const badPhone = await s.sendText!({ to: "123", body: "hola" });
+  assert.deepEqual(badPhone, { ok: false, retryable: false, error: "Número inválido." });
+  const empty = await s.sendText!({ to: PHONE, body: "   " });
+  assert.equal(empty.ok, false);
+  assert.equal(calls.length, 0);
+});
+
+test("sendText sanea errores, marca reintentables y no filtra el token ni el teléfono", async () => {
+  const body = { error: { code: 131047, message: `fallo para 52${PHONE}`, error_data: { details: PHONE } } };
+  const r400 = await sender(fakeFetch(() => json(400, body))).sendText!({ to: PHONE, body: "hola" });
+  assert.deepEqual(r400, { ok: false, retryable: false, error: "WhatsApp 400 (code 131047)" });
+  const r500 = await sender(fakeFetch(() => json(500, {}))).sendText!({ to: PHONE, body: "hola" });
+  assert.equal(r500.ok, false);
+  if (!r500.ok) assert.equal(r500.retryable, true);
+  const net = await sender(fakeFetch(() => { throw new Error(`boom ${TOKEN} ${PHONE}`); })).sendText!({ to: PHONE, body: "hola" });
+  assert.deepEqual(net, { ok: false, retryable: true, error: "WhatsApp: error de red." });
+});
+
+test("sendText respeta el tiempo límite", async () => {
+  const slow = fakeFetch((call) => new Promise<Response>((_resolve, reject) => {
+    (call.init.signal as AbortSignal).addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+  }));
+  const result = await sender(slow, { timeoutMs: 20 }).sendText!({ to: PHONE, body: "hola" });
+  assert.deepEqual(result, { ok: false, retryable: true, error: "WhatsApp: tiempo agotado." });
+});
+
+test("el sender de log también responde texto sin enviar nada", async () => {
+  const result = await createLogSender().sendText!({ to: PHONE, body: "hola" });
+  assert.equal(result.ok, true);
+  if (result.ok) assert.match(result.providerMessageId ?? "", /^log-/);
+});

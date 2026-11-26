@@ -300,6 +300,17 @@ export type MessageUsage = {
   sent: number;
 };
 
+export type WebhookEvent = {
+  provider_event_id: string;
+  kind: string;
+  received_at: string;
+};
+
+export type InboundAutoreply = {
+  whatsapp: string;
+  last_reply_at: string;
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -598,6 +609,18 @@ export type Database = {
           }
         ];
       };
+      webhook_events: {
+        Row: WebhookEvent;
+        Insert: Partial<WebhookEvent> & { provider_event_id: string; kind: string };
+        Update: Partial<WebhookEvent>;
+        Relationships: [];
+      };
+      inbound_autoreplies: {
+        Row: InboundAutoreply;
+        Insert: InboundAutoreply;
+        Update: Partial<InboundAutoreply>;
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -670,6 +693,14 @@ export type Database = {
       };
       pro_release_claim: {
         Args: { p_id: string };
+        Returns: boolean;
+      };
+      pro_record_webhook_event: {
+        Args: { p_event_id: string; p_kind: string };
+        Returns: boolean;
+      };
+      pro_touch_autoreply: {
+        Args: { p_whatsapp: string; p_now: string };
         Returns: boolean;
       };
     };
