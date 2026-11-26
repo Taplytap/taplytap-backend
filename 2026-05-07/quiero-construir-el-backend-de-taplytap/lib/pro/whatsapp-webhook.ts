@@ -24,6 +24,7 @@ export type WebhookCounts = {
 
 const SIGNATURE_PREFIX = "sha256=";
 const MAX_TEXT = 1000;
+const MAX_BUSINESS_NAME = 60;
 const STATUS_VALUES = new Set(["sent", "delivered", "read", "failed"]);
 const AUTOREPLY_FALLBACK = "Este número solo envía avisos. Si quieres dejar de recibirlos, responde BAJA.";
 
@@ -106,6 +107,21 @@ export function parseWebhook(body: unknown): ParsedWebhook {
   return result;
 }
 
+// Nombre del negocio apto para ir dentro de un mensaje: lo escribe el dueño, así que se limpia.
+// Sin saltos de línea ni caracteres de control, sin URLs, espacios colapsados y máximo 60 caracteres.
+export function safeBusinessName(name: string | null): string | null {
+  if (!name) return null;
+  const cleaned = name
+    .replace(/\s/g, " ")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, "")
+    .replace(/\S*:\/\/\S*/g, " ")
+    .replace(/\b(?:https?|www)\S*/gi, " ")
+    .replace(/ +/g, " ")
+    .trim();
+  const capped = Array.from(cleaned).slice(0, MAX_BUSINESS_NAME).join("").trim();
+  return capped || null;
+}
+
 async function recordEvent(db: Db, eventId: string, kind: string): Promise<boolean> {
   const { data, error } = await db.rpc("pro_record_webhook_event", { p_event_id: eventId, p_kind: kind });
   if (error) throw new Error("webhook: no se pudo registrar el evento");
@@ -113,12 +129,22 @@ async function recordEvent(db: Db, eventId: string, kind: string): Promise<boole
 }
 
 // Si algo falla después de registrar el evento, se borra para que el reintento de Meta lo procese.
+// El borrado se revisa: si también falla, se lanza para que quede a la vista en los registros.
 async function forgetEvent(db: Db, eventId: string): Promise<void> {
+  const { error } = await db.from("webhook_events").delete().eq("provider_event_id", eventId);
+  if (error) fail("no se pudo olvidar el evento");
+}
+
+// Registra el evento y luego actúa. Devuelve false si ya estaba registrado (duplicado).
+async function recordThenAct(db: Db, eventId: string, kind: string, act: () => Promise<void>): Promise<boolean> {
+  if (!(await recordEvent(db, eventId, kind))) return false;
   try {
-    await db.from("webhook_events").delete().eq("provider_event_id", eventId);
-  } catch {
-    // Sin más recurso: el error original ya se propaga.
+    await act();
+  } catch (error) {
+    await forgetEvent(db, eventId);
+    throw error;
   }
+  return true;
 }
 
 function fail(context: string): never {
@@ -161,66 +187,85 @@ async function businessWhatsapp(db: Db, ownerUserId: string): Promise<string | n
   return null;
 }
 
-async function reply(sender: MessageSender | null, to: string, body: string): Promise<boolean> {
-  if (!sender?.sendText) return false;
-  const result = await sender.sendText({ to, body });
-  return result.ok;
+async function contactsOf(db: Db, whatsapp: string): Promise<ContactRef[]> {
+  const { data, error } = await db.from("contacts").select("id, business_id").eq("whatsapp", whatsapp);
+  if (error) fail("contacts");
+  return data ?? [];
 }
 
-async function handleInbound(
+// Pide el turno de respuesta (una cada 24 horas por número), envía y, si el envío falla, lo libera.
+// Devuelve true solo si se envió. Con force, responde aunque el turno ya estuviera ocupado.
+async function sendOnce(
   db: Db,
   sender: MessageSender | null,
-  message: InboundMessage,
+  to: string,
+  body: string,
   now: Date,
-  counts: WebhookCounts,
-): Promise<void> {
-  const { data: contacts, error } = await db.from("contacts").select("id, business_id").eq("whatsapp", message.from);
-  if (error) fail("contacts");
-  const refs: ContactRef[] = contacts ?? [];
-  if (refs.length === 0) return;
+  force: boolean,
+): Promise<boolean> {
+  if (!sender?.sendText) return false;
+  const { data: allowed, error } = await db.rpc("pro_touch_autoreply", { p_whatsapp: to, p_now: now.toISOString() });
+  if (error) fail("autoreply");
+  const mine = allowed === true;
+  if (!mine && !force) return false;
 
-  const lastBusiness = await lastBusinessFor(db, refs.map((c) => c.id));
+  let sent = false;
+  try {
+    sent = (await sender.sendText({ to, body })).ok;
+  } catch {
+    sent = false;
+  }
+  if (!sent && mine) {
+    const { error: releaseError } = await db.rpc("pro_release_autoreply", { p_whatsapp: to });
+    if (releaseError) fail("release");
+  }
+  return sent;
+}
 
-  if (isOptOutText(message.text)) {
-    const targets = lastBusiness ? [lastBusiness] : Array.from(new Set(refs.map((c) => c.business_id)));
-    for (const businessId of targets) {
-      const { error: rpcError } = await db.rpc("pro_opt_out", {
-        p_business_id: businessId,
-        p_whatsapp: message.from,
-        p_now: now.toISOString(),
-      });
-      if (rpcError) fail("opt-out");
-    }
-    counts.optOuts += 1;
+type OptOutResult = { newlyOptedOut: number; text: string };
 
-    let text = "Listo, ya no recibirás más mensajes.";
-    if (targets.length === 1) {
-      const names = await businessNames(db, targets);
-      const name = names.get(targets[0])?.name;
-      if (name) text = `Listo, ya no recibirás mensajes de ${name}.`;
-    }
-    if (await reply(sender, message.from, text)) counts.replies += 1;
-    return;
+// Baja: todos los negocios comparten un solo número emisor, así que aplica a todos los que tengan
+// ese WhatsApp como contacto. Es idempotente. Devuelve null si el número no es contacto de nadie.
+async function applyOptOut(db: Db, message: InboundMessage, now: Date): Promise<OptOutResult | null> {
+  const refs = await contactsOf(db, message.from);
+  if (refs.length === 0) return null;
+
+  const businessIds = Array.from(new Set(refs.map((c) => c.business_id)));
+  let newlyOptedOut = 0;
+  for (const businessId of businessIds) {
+    const { data, error } = await db.rpc("pro_opt_out", {
+      p_business_id: businessId,
+      p_whatsapp: message.from,
+      p_now: now.toISOString(),
+    });
+    if (error) fail("opt-out");
+    newlyOptedOut += typeof data === "number" ? data : 0;
   }
 
-  // Respuesta automática genérica: una cada 24 horas por número.
-  if (!sender?.sendText) return;
-  const { data: allowed, error: touchError } = await db.rpc("pro_touch_autoreply", {
-    p_whatsapp: message.from,
-    p_now: now.toISOString(),
-  });
-  if (touchError) fail("autoreply");
-  if (allowed !== true) return;
+  let text = "Listo, ya no recibirás más mensajes.";
+  if (businessIds.length === 1) {
+    const name = safeBusinessName((await businessNames(db, businessIds)).get(businessIds[0])?.name ?? null);
+    if (name) text = `Listo, ya no recibirás mensajes de ${name}.`;
+  }
+  return { newlyOptedOut, text };
+}
 
+// Respuesta automática genérica: una cada 24 horas por número.
+async function autoReply(db: Db, sender: MessageSender | null, message: InboundMessage, now: Date): Promise<boolean> {
+  if (!sender?.sendText) return false;
+  const refs = await contactsOf(db, message.from);
+  if (refs.length === 0) return false;
+
+  // Primero se arma el texto; el turno solo se pide cuando ya hay algo que enviar.
   let text = AUTOREPLY_FALLBACK;
+  const lastBusiness = await lastBusinessFor(db, refs.map((c) => c.id));
   if (lastBusiness) {
     const business = (await businessNames(db, [lastBusiness])).get(lastBusiness);
+    const name = safeBusinessName(business?.name ?? null);
     const phone = business ? await businessWhatsapp(db, business.owner) : null;
-    if (business && phone) {
-      text = `Este número solo envía avisos. Para escribirle a ${business.name}: https://wa.me/52${phone}`;
-    }
+    if (name && phone) text = `Este número solo envía avisos. Para escribirle a ${name}: https://wa.me/52${phone}`;
   }
-  if (await reply(sender, message.from, text)) counts.replies += 1;
+  return sendOnce(db, sender, message.from, text, now, false);
 }
 
 async function handleStatus(db: Db, status: StatusUpdate): Promise<void> {
@@ -233,6 +278,44 @@ async function handleStatus(db: Db, status: StatusUpdate): Promise<void> {
   if (error) fail("status");
 }
 
+async function handleInbound(
+  db: Db,
+  sender: MessageSender | null,
+  message: InboundMessage,
+  now: Date,
+  counts: WebhookCounts,
+): Promise<void> {
+  if (isOptOutText(message.text)) {
+    // La baja se aplica ANTES de registrar el evento: es idempotente y, si algo falla en medio,
+    // el reintento de Meta no puede tomarla por duplicado y perderla.
+    const result = await applyOptOut(db, message, now);
+    const isNew = await recordEvent(db, message.messageId, "inbound");
+    if (!isNew) {
+      counts.duplicates += 1;
+      return;
+    }
+    try {
+      if (result) {
+        counts.optOuts += 1;
+        // Si todos ya estaban dados de baja, solo se responde si no se ha respondido en 24 horas
+        // (cubre el reintento tras un fallo y evita bucles con BAJA repetida).
+        if (await sendOnce(db, sender, message.from, result.text, now, result.newlyOptedOut > 0)) counts.replies += 1;
+      }
+    } catch (error) {
+      await forgetEvent(db, message.messageId);
+      throw error;
+    }
+    counts.inbound += 1;
+    return;
+  }
+
+  const fresh = await recordThenAct(db, message.messageId, "inbound", async () => {
+    if (await autoReply(db, sender, message, now)) counts.replies += 1;
+  });
+  if (fresh) counts.inbound += 1;
+  else counts.duplicates += 1;
+}
+
 // Procesa cada mensaje y estado una sola vez. Lanza si la base impidió procesarlo (Meta reintenta).
 export async function handleWebhook(
   db: Db,
@@ -243,33 +326,13 @@ export async function handleWebhook(
   const counts: WebhookCounts = { inbound: 0, duplicates: 0, optOuts: 0, replies: 0, statuses: 0 };
 
   for (const message of parsed.inbound) {
-    const eventId = message.messageId;
-    if (!(await recordEvent(db, eventId, "inbound"))) {
-      counts.duplicates += 1;
-      continue;
-    }
-    try {
-      await handleInbound(db, sender, message, now, counts);
-      counts.inbound += 1;
-    } catch (error) {
-      await forgetEvent(db, eventId);
-      throw error;
-    }
+    await handleInbound(db, sender, message, now, counts);
   }
 
   for (const status of parsed.statuses) {
     const eventId = `status:${status.providerMessageId}:${status.status}`;
-    if (!(await recordEvent(db, eventId, "status"))) {
-      counts.duplicates += 1;
-      continue;
-    }
-    try {
-      await handleStatus(db, status);
-      counts.statuses += 1;
-    } catch (error) {
-      await forgetEvent(db, eventId);
-      throw error;
-    }
+    if (await recordThenAct(db, eventId, "status", () => handleStatus(db, status))) counts.statuses += 1;
+    else counts.duplicates += 1;
   }
 
   return counts;

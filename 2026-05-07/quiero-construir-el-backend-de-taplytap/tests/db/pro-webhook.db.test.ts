@@ -10,9 +10,19 @@ const db = serviceClient();
 const typed = db as unknown as SupabaseClient<Database>;
 const userIds: string[] = [];
 const plateCodes: string[] = [];
+const eventIds: string[] = [];
+const phones: string[] = [];
 const NOW = new Date("2030-06-10T18:00:00Z");
 
+function newPhone(): string {
+  const phone = randomWhatsapp();
+  phones.push(phone);
+  return phone;
+}
+
 afterEach(async () => {
+  if (eventIds.length > 0) await db.from("webhook_events").delete().in("provider_event_id", eventIds.splice(0));
+  if (phones.length > 0) await db.from("inbound_autoreplies").delete().in("whatsapp", phones.splice(0));
   // qr_codes.owner_user_id no tiene cascade: las placas se borran antes que a sus dueños.
   if (plateCodes.length > 0) await db.from("qr_codes").delete().in("code", plateCodes.splice(0));
   while (userIds.length > 0) {
@@ -86,7 +96,34 @@ async function addOutbox(
   return data?.id as string;
 }
 
+type Wrap = { failRpc?: string[]; failEventDelete?: boolean };
+
+// Cliente que falla donde se le pide: supabase-js devuelve { error }, no lanza.
+function wrap(options: Wrap): SupabaseClient<Database> {
+  const boom = { data: null, error: { message: "fallo simulado" } };
+  const proxy = new Proxy(typed, {
+    get(target, prop) {
+      if (prop === "rpc") {
+        return (name: string, args?: unknown) =>
+          options.failRpc?.includes(name)
+            ? Promise.resolve(boom)
+            : (target.rpc as unknown as (n: string, a?: unknown) => unknown).call(target, name, args);
+      }
+      if (prop === "from" && options.failEventDelete) {
+        return (table: string) =>
+          table === "webhook_events"
+            ? { delete: () => ({ eq: () => Promise.resolve(boom) }) }
+            : (target.from as unknown as (t: string) => unknown).call(target, table);
+      }
+      const value = Reflect.get(target, prop);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return proxy as unknown as SupabaseClient<Database>;
+}
+
 function inbound(from: string, text: string, messageId = randomId("wamid.IN")): ParsedWebhook {
+  eventIds.push(messageId);
   const message: InboundMessage = { from, text, messageId };
   return { inbound: [message], statuses: [] };
 }
@@ -102,48 +139,117 @@ async function outboxOf(id: string) {
 }
 
 describe("webhook entrante de WhatsApp", () => {
-  it("una baja detiene lo encolado y marca solo al negocio que escribió por última vez", async () => {
-    const phone = randomWhatsapp();
+  it("una baja con un solo negocio detiene lo encolado y responde con su nombre", async () => {
+    const phone = newPhone();
     const a = await newBusiness("Cafe Sol");
-    const b = await newBusiness("Gym Norte");
     const contactA = await newContact(a.id, phone);
-    const contactB = await newContact(b.id, phone);
     await addOutbox(a.id, contactA, "sent", { sent_at: "2030-06-01T10:00:00Z", provider_message_id: randomId("w") });
-    await addOutbox(b.id, contactB, "sent", { sent_at: "2030-06-05T10:00:00Z", provider_message_id: randomId("w") });
     const queuedA = await addOutbox(a.id, contactA, "queued");
-    const queuedB = await addOutbox(b.id, contactB, "queued");
 
     const sender = recorder();
     const counts = await handleWebhook(typed, sender, inbound(phone, "BAJA"), NOW);
 
     assert.equal(counts.optOuts, 1);
     assert.equal(counts.replies, 1);
-    assert.equal((await contactOf(contactB)).opted_out_at !== null, true);
-    assert.equal((await contactOf(contactA)).opted_out_at, null);
-    assert.deepEqual(await outboxOf(queuedB), { status: "skipped", skip_reason: "opted_out", last_error: null, attempts: 0 });
-    assert.equal((await outboxOf(queuedA)).status, "queued");
-    assert.deepEqual(sender.texts, [{ to: phone, body: "Listo, ya no recibirás mensajes de Gym Norte." }]);
+    assert.notEqual((await contactOf(contactA)).opted_out_at, null);
+    assert.deepEqual(await outboxOf(queuedA), { status: "skipped", skip_reason: "opted_out", last_error: null, attempts: 0 });
+    assert.deepEqual(sender.texts, [{ to: phone, body: "Listo, ya no recibirás mensajes de Cafe Sol." }]);
   });
 
-  it("sin mensajes previos, la baja aplica a todos los negocios con ese número", async () => {
-    const phone = randomWhatsapp();
+  it("una baja aplica a todos los negocios con ese número aunque solo uno le haya escrito, y repetirla no responde", async () => {
+    const phone = newPhone();
     const a = await newBusiness("Cafe Sol");
     const b = await newBusiness("Gym Norte");
+    const c = await newBusiness("Salon Luna");
     const contactA = await newContact(a.id, phone);
     const contactB = await newContact(b.id, phone);
-    const queuedA = await addOutbox(a.id, contactA, "queued");
+    const contactC = await newContact(c.id, phone);
+    await addOutbox(b.id, contactB, "sent", { sent_at: "2030-06-05T10:00:00Z", provider_message_id: randomId("w") });
+    const queued = [await addOutbox(a.id, contactA, "queued"), await addOutbox(c.id, contactC, "queued")];
 
     const sender = recorder();
     await handleWebhook(typed, sender, inbound(phone, "stop"), NOW);
 
-    assert.notEqual((await contactOf(contactA)).opted_out_at, null);
-    assert.notEqual((await contactOf(contactB)).opted_out_at, null);
-    assert.equal((await outboxOf(queuedA)).skip_reason, "opted_out");
+    for (const id of [contactA, contactB, contactC]) assert.notEqual((await contactOf(id)).opted_out_at, null);
+    for (const id of queued) assert.equal((await outboxOf(id)).skip_reason, "opted_out");
     assert.deepEqual(sender.texts, [{ to: phone, body: "Listo, ya no recibirás más mensajes." }]);
+
+    const again = await handleWebhook(typed, sender, inbound(phone, "BAJA"), new Date(NOW.getTime() + 3_600_000));
+    assert.equal(again.replies, 0);
+    assert.equal(sender.texts.length, 1);
+  });
+
+  it("si falla el registro del evento la baja ya quedó aplicada; reintentar responde una sola vez", async () => {
+    const phone = newPhone();
+    const a = await newBusiness("Cafe Sol");
+    const contact = await newContact(a.id, phone);
+    const queued = await addOutbox(a.id, contact, "queued");
+    const payload = inbound(phone, "BAJA");
+    const messageId = payload.inbound[0].messageId;
+
+    const sender = recorder();
+    await assert.rejects(handleWebhook(wrap({ failRpc: ["pro_record_webhook_event"] }), sender, payload, NOW));
+    assert.notEqual((await contactOf(contact)).opted_out_at, null);
+    assert.equal((await outboxOf(queued)).skip_reason, "opted_out");
+    assert.equal(sender.texts.length, 0);
+
+    const retry = await handleWebhook(typed, sender, payload, new Date(NOW.getTime() + 60_000));
+    assert.equal(retry.duplicates, 0);
+    assert.equal(sender.texts.length, 1);
+    const { data: rows } = await db.from("webhook_events").select("provider_event_id").eq("provider_event_id", messageId);
+    assert.equal(rows?.length, 1);
+
+    const replay = await handleWebhook(typed, sender, payload, new Date(NOW.getTime() + 120_000));
+    assert.equal(replay.duplicates, 1);
+    assert.equal(sender.texts.length, 1);
+  });
+
+  it("si procesar falla tras registrar el evento, el evento se borra; si el borrado también falla, se lanza", async () => {
+    const phone = newPhone();
+    const a = await newBusiness();
+    await newContact(a.id, phone);
+    const payload = inbound(phone, "hola");
+    const messageId = payload.inbound[0].messageId;
+
+    await assert.rejects(handleWebhook(wrap({ failRpc: ["pro_touch_autoreply"] }), recorder(), payload, NOW));
+    const { data: gone } = await db.from("webhook_events").select("provider_event_id").eq("provider_event_id", messageId);
+    assert.deepEqual(gone, []);
+
+    await assert.rejects(
+      handleWebhook(wrap({ failRpc: ["pro_touch_autoreply"], failEventDelete: true }), recorder(), payload, NOW),
+      /no se pudo olvidar el evento/,
+    );
+    const { data: kept } = await db.from("webhook_events").select("provider_event_id").eq("provider_event_id", messageId);
+    assert.equal(kept?.length, 1);
+  });
+
+  it("un envío fallido libera el turno: el siguiente texto sí se responde", async () => {
+    const phone = newPhone();
+    const a = await newBusiness();
+    await newContact(a.id, phone);
+    const texts: TextInput[] = [];
+    let healthy = false;
+    const sender: MessageSender = {
+      async sendTemplate() {
+        throw new Error("no se envían plantillas desde el webhook");
+      },
+      async sendText(input) {
+        if (!healthy) return { ok: false, retryable: true, error: "WhatsApp 500" };
+        texts.push(input);
+        return { ok: true, providerMessageId: randomId("wamid.") };
+      },
+    };
+
+    const first = await handleWebhook(typed, sender, inbound(phone, "hola"), NOW);
+    assert.equal(first.replies, 0);
+    healthy = true;
+    const second = await handleWebhook(typed, sender, inbound(phone, "hola otra vez"), new Date(NOW.getTime() + 60_000));
+    assert.equal(second.replies, 1);
+    assert.equal(texts.length, 1);
   });
 
   it("el mismo mensaje entrante procesado dos veces responde una sola vez y no cambia nada", async () => {
-    const phone = randomWhatsapp();
+    const phone = newPhone();
     const a = await newBusiness();
     const contact = await newContact(a.id, phone);
     await addOutbox(a.id, contact, "sent", { sent_at: "2030-06-01T10:00:00Z", provider_message_id: randomId("w") });
@@ -162,7 +268,7 @@ describe("webhook entrante de WhatsApp", () => {
   });
 
   it("un texto cualquiera recibe una respuesta con el enlace del negocio y la segunda en 24 horas no", async () => {
-    const phone = randomWhatsapp();
+    const phone = newPhone();
     const a = await newBusiness("Cafe Sol");
     plateCodes.push(await createPlate(db, a.ownerId, { whatsapp: "33 1234 5678" }));
     const contact = await newContact(a.id, phone);
@@ -184,7 +290,7 @@ describe("webhook entrante de WhatsApp", () => {
   });
 
   it("sin número usable del negocio, la respuesta ofrece responder BAJA", async () => {
-    const phone = randomWhatsapp();
+    const phone = newPhone();
     const a = await newBusiness();
     plateCodes.push(await createPlate(db, a.ownerId, { whatsapp: "123" }));
     const contact = await newContact(a.id, phone);
@@ -198,7 +304,7 @@ describe("webhook entrante de WhatsApp", () => {
   });
 
   it("un número desconocido no genera respuesta ni cambios", async () => {
-    const phone = randomWhatsapp();
+    const phone = newPhone();
     const sender = recorder();
     const counts = await handleWebhook(typed, sender, inbound(phone, "BAJA"), NOW);
     await handleWebhook(typed, sender, inbound(phone, "hola"), NOW);
@@ -215,6 +321,7 @@ describe("webhook entrante de WhatsApp", () => {
     const outboxId = await addOutbox(a.id, contact, "sent", { sent_at: "2030-06-01T10:00:00Z", provider_message_id: wamid, attempts: 1 });
     await db.from("message_usage").insert({ business_id: a.id, month: "2030-06-01", sent: 7 });
 
+    eventIds.push(`status:${wamid}:delivered`, `status:${wamid}:failed`);
     const parsed: ParsedWebhook = {
       inbound: [],
       statuses: [
@@ -235,7 +342,7 @@ describe("webhook entrante de WhatsApp", () => {
   });
 
   it("sin sendText no se intenta responder, pero la baja sí se aplica y no se gasta el límite de 24 horas", async () => {
-    const phone = randomWhatsapp();
+    const phone = newPhone();
     const a = await newBusiness();
     const contact = await newContact(a.id, phone);
     await addOutbox(a.id, contact, "sent", { sent_at: "2030-06-01T10:00:00Z", provider_message_id: randomId("w") });
@@ -256,7 +363,7 @@ describe("webhook entrante de WhatsApp", () => {
   });
 
   it("pro_touch_autoreply y pro_record_webhook_event son atómicas con llamadas simultáneas", async () => {
-    const phone = randomWhatsapp();
+    const phone = newPhone();
     const touches = await Promise.all(
       Array.from({ length: 6 }, () => db.rpc("pro_touch_autoreply", { p_whatsapp: phone, p_now: NOW.toISOString() })),
     );

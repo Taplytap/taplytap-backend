@@ -36,6 +36,12 @@ export async function POST(request: NextRequest) {
   const secret = process.env.WHATSAPP_APP_SECRET?.trim();
   if (!secret) return NextResponse.json({ ok: false }, { status: 503 });
 
+  // Rechazo temprano: si el tamaño declarado ya excede el límite, ni se lee el cuerpo.
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    return NextResponse.json({ ok: false }, { status: 413 });
+  }
+
   // Cuerpo crudo ANTES de interpretarlo: la firma se calcula sobre los bytes exactos.
   const rawBody = await request.text();
   if (Buffer.byteLength(rawBody, "utf8") > MAX_BODY_BYTES) {

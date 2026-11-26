@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { parseWebhook, verifySignature } from "@/lib/pro/whatsapp-webhook";
+import { parseWebhook, safeBusinessName, verifySignature } from "@/lib/pro/whatsapp-webhook";
 
 const SECRET = "app-secret-de-prueba";
 const BODY = JSON.stringify({ object: "whatsapp_business_account", entry: [] });
@@ -164,4 +164,37 @@ test("varias entradas y cambios se acumulan; el texto largo se recorta", () => {
   assert.equal(parsed.inbound.length, 2);
   assert.equal(parsed.inbound[0].text.length, 1000);
   assert.equal(parsed.statuses.length, 1);
+});
+
+test("safeBusinessName: nombre normal intacto y espacios colapsados", () => {
+  assert.equal(safeBusinessName("Cafe Sol"), "Cafe Sol");
+  assert.equal(safeBusinessName("  Cafe \t  Sol  "), "Cafe Sol");
+});
+
+test("safeBusinessName: quita saltos de línea y caracteres de control", () => {
+  assert.equal(safeBusinessName("Cafe\nSol\r\u0000\u0007"), "Cafe Sol");
+  assert.equal(safeBusinessName("Cafe\u200bSol"), "CafeSol");
+});
+
+test("safeBusinessName: quita URLs y fragmentos http o www", () => {
+  assert.equal(safeBusinessName("Cafe Sol https://malo.example/x?a=1"), "Cafe Sol");
+  assert.equal(safeBusinessName("Cafe www.malo.mx Sol"), "Cafe Sol");
+  assert.equal(safeBusinessName("HTTP://MALO.EXE Gym"), "Gym");
+  assert.equal(safeBusinessName("http"), null);
+  assert.equal(safeBusinessName("Cafe http: Sol"), "Cafe Sol");
+});
+
+test("safeBusinessName: máximo 60 puntos de código sin partir emojis", () => {
+  const long = "☕".repeat(80);
+  const out = safeBusinessName(long);
+  assert.equal(Array.from(out ?? "").length, 60);
+  assert.equal(out, "☕".repeat(60));
+  assert.equal(Array.from(safeBusinessName("a".repeat(100)) ?? "").length, 60);
+});
+
+test("safeBusinessName: sin nada usable devuelve null", () => {
+  assert.equal(safeBusinessName(null), null);
+  assert.equal(safeBusinessName(""), null);
+  assert.equal(safeBusinessName("   \n\t "), null);
+  assert.equal(safeBusinessName("https://x.com"), null);
 });

@@ -59,13 +59,58 @@ export function createWhatsAppSender(config: WhatsAppConfig): MessageSender {
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const url = `https://graph.facebook.com/${config.apiVersion ?? DEFAULT_API_VERSION}/${config.phoneNumberId}/messages`;
 
+  // Único camino HTTP: timeout, clasificación de errores y saneado de mensajes viven aquí.
+  async function postMessage(payload: Record<string, unknown>): Promise<SendResult> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetchImpl(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${config.accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      let parsed: unknown = null;
+      try {
+        parsed = await response.json();
+      } catch {
+        parsed = null;
+      }
+
+      if (response.status >= 200 && response.status < 300) {
+        const messages = (parsed as { messages?: unknown } | null)?.messages;
+        const first = Array.isArray(messages) ? (messages[0] as { id?: unknown } | undefined) : undefined;
+        return { ok: true, providerMessageId: typeof first?.id === "string" ? first.id : null };
+      }
+
+      return {
+        ok: false,
+        retryable: response.status === 429 || response.status >= 500,
+        error: describeFailure(response.status, parsed),
+      };
+    } catch (error) {
+      const timedOut = error instanceof Error && error.name === "AbortError";
+      return {
+        ok: false,
+        retryable: true,
+        error: timedOut ? "WhatsApp: tiempo agotado." : "WhatsApp: error de red.",
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   return {
     async sendTemplate({ to, templateName, languageCode, params }) {
       if (!/^\d{10}$/.test(to)) {
         return { ok: false, retryable: false, error: "Número inválido." };
       }
 
-      const body = {
+      return postMessage({
         messaging_product: "whatsapp",
         to: `52${to}`,
         type: "template",
@@ -76,49 +121,7 @@ export function createWhatsAppSender(config: WhatsAppConfig): MessageSender {
             ? [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }]
             : [],
         },
-      };
-
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const response = await fetchImpl(url, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${config.accessToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        });
-
-        let payload: unknown = null;
-        try {
-          payload = await response.json();
-        } catch {
-          payload = null;
-        }
-
-        if (response.status >= 200 && response.status < 300) {
-          const messages = (payload as { messages?: unknown } | null)?.messages;
-          const first = Array.isArray(messages) ? (messages[0] as { id?: unknown } | undefined) : undefined;
-          return { ok: true, providerMessageId: typeof first?.id === "string" ? first.id : null };
-        }
-
-        return {
-          ok: false,
-          retryable: response.status === 429 || response.status >= 500,
-          error: describeFailure(response.status, payload),
-        };
-      } catch (error) {
-        const timedOut = error instanceof Error && error.name === "AbortError";
-        return {
-          ok: false,
-          retryable: true,
-          error: timedOut ? "WhatsApp: tiempo agotado." : "WhatsApp: error de red.",
-        };
-      } finally {
-        clearTimeout(timer);
-      }
+      });
     },
 
     async sendText({ to, body }) {
@@ -129,54 +132,12 @@ export function createWhatsAppSender(config: WhatsAppConfig): MessageSender {
         return { ok: false, retryable: false, error: "Texto inválido." };
       }
 
-      const payloadOut = {
+      return postMessage({
         messaging_product: "whatsapp",
         to: `52${to}`,
         type: "text",
         text: { body, preview_url: false },
-      };
-
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const response = await fetchImpl(url, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${config.accessToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(payloadOut),
-          signal: controller.signal,
-        });
-
-        let payload: unknown = null;
-        try {
-          payload = await response.json();
-        } catch {
-          payload = null;
-        }
-
-        if (response.status >= 200 && response.status < 300) {
-          const messages = (payload as { messages?: unknown } | null)?.messages;
-          const first = Array.isArray(messages) ? (messages[0] as { id?: unknown } | undefined) : undefined;
-          return { ok: true, providerMessageId: typeof first?.id === "string" ? first.id : null };
-        }
-
-        return {
-          ok: false,
-          retryable: response.status === 429 || response.status >= 500,
-          error: describeFailure(response.status, payload),
-        };
-      } catch (error) {
-        const timedOut = error instanceof Error && error.name === "AbortError";
-        return {
-          ok: false,
-          retryable: true,
-          error: timedOut ? "WhatsApp: tiempo agotado." : "WhatsApp: error de red.",
-        };
-      } finally {
-        clearTimeout(timer);
-      }
+      });
     },
   };
 }

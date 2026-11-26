@@ -69,7 +69,22 @@ begin
 end;
 $$;
 
+-- Libera el turno de respuesta automática cuando el envío falló, para poder contestar el siguiente mensaje.
+create or replace function public.pro_release_autoreply(p_whatsapp text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+#variable_conflict use_column
+begin
+  delete from public.inbound_autoreplies a where a.whatsapp = p_whatsapp;
+end;
+$$;
+
 revoke all on function public.pro_record_webhook_event(text, text) from public, anon, authenticated;
 revoke all on function public.pro_touch_autoreply(text, timestamptz) from public, anon, authenticated;
+revoke all on function public.pro_release_autoreply(text) from public, anon, authenticated;
 grant execute on function public.pro_record_webhook_event(text, text) to service_role;
 grant execute on function public.pro_touch_autoreply(text, timestamptz) to service_role;
+grant execute on function public.pro_release_autoreply(text) to service_role;

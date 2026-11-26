@@ -559,7 +559,7 @@ export type Database = {
       };
       campaigns: {
         Row: Campaign;
-        Insert: Partial<Omit<Campaign, "id" | "created_at">> & {
+        Insert: Partial<Omit<Campaign, "id">> & {
           business_id: string;
           segment: CampaignSegment;
           text: string;
@@ -708,6 +708,10 @@ export type Database = {
       pro_touch_autoreply: {
         Args: { p_whatsapp: string; p_now: string };
         Returns: boolean;
+      };
+      pro_release_autoreply: {
+        Args: { p_whatsapp: string };
+        Returns: undefined;
       };
     };
     Enums: {
