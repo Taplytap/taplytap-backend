@@ -6,7 +6,7 @@ import {
   registerContact,
   saveFeedback,
 } from "@/lib/pro/capture-server";
-import { createPlate, createUser, randomWhatsapp, serviceClient } from "./helpers";
+import { createPlate, createUser, randomWhatsapp, serviceClient, deleteTrackedPlates } from "./helpers";
 
 const db = serviceClient();
 const userIds: string[] = [];
@@ -19,6 +19,7 @@ async function newUser(): Promise<string> {
 
 // Borrar usuarios borra en cascada negocios, beneficios, contactos y feedback.
 after(async () => {
+  await deleteTrackedPlates(db);
   for (const id of userIds) await db.auth.admin.deleteUser(id);
 });
 

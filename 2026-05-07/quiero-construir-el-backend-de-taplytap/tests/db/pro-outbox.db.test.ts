@@ -1,19 +1,28 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { drainOutbox } from "@/lib/pro/outbox";
 import type { MessageSender, SendResult } from "@/lib/pro/sender";
 import type { Database } from "@/lib/types";
-import { createUser, randomId, randomWhatsapp, serviceClient } from "./helpers";
+import { createUser, quietPreexistingBusinesses, randomId, randomWhatsapp, serviceClient } from "./helpers";
 
 const db = serviceClient();
 const typed = db as unknown as SupabaseClient<Database>;
 const userIds: string[] = [];
 
 // La cola es global. Estas pruebas viven en una fecha futura lejana (marzo 2030) para que sus
-// renglones nunca estén vencidos para las pruebas de pro-messaging (que reclaman en 2026).
+// renglones nunca estén vencidos para las pruebas de pro-messaging (que reclaman en 2034).
 // Al revés no hay aislamiento posible: correr test:db con --test-concurrency=1 (ver reporte).
 const NOW = new Date("2030-03-10T18:00:00Z");
+
+// Pruebas globales: los negocios que ya existían (sembrado local) se silencian mientras corre este archivo.
+let restoreBusinesses: () => Promise<void> = async () => {};
+before(async () => {
+  restoreBusinesses = await quietPreexistingBusinesses(db);
+});
+after(async () => {
+  await restoreBusinesses();
+});
 
 afterEach(async () => {
   while (userIds.length > 0) {
@@ -115,7 +124,8 @@ describe("drainOutbox", () => {
     assert.equal(row.status, "sent");
     assert.equal(row.attempts, 1);
     assert.ok(row.provider_message_id?.startsWith("wamid."));
-    assert.ok(row.sent_at);
+    // El drenado usa el reloj que se le dio, no el de la máquina.
+    assert.equal(new Date(row.sent_at as string).toISOString(), NOW.toISOString());
     assert.equal(await usageSum(business), 1);
   });
 

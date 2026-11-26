@@ -52,6 +52,17 @@ export async function createUser(db: SupabaseClient): Promise<string> {
   return data.user.id;
 }
 
+// Placas creadas en este proceso de pruebas: qr_codes.owner_user_id no tiene cascade, así que hay que
+// borrarlas ANTES que a sus dueños o el borrado del usuario falla y deja negocios y cola huérfanos.
+const trackedPlateCodes: string[] = [];
+
+export async function deleteTrackedPlates(db: SupabaseClient): Promise<void> {
+  const codes = trackedPlateCodes.splice(0);
+  if (codes.length === 0) return;
+  await db.from("scan_events").delete().in("code", codes);
+  await db.from("qr_codes").delete().in("code", codes);
+}
+
 export async function createPlate(
   db: SupabaseClient,
   ownerUserId: string,
@@ -67,5 +78,31 @@ export async function createPlate(
     ...overrides,
   });
   if (error) throw new Error(`createPlate falló: ${error.message}`);
+  trackedPlateCodes.push(code);
   return code;
+}
+
+// Aísla una prueba del resto de la base: pone plan = null a TODOS los negocios que ya existen (por ejemplo
+// los del sembrado local) para que ningún encolador, drenado o tope global los toque, y devuelve la función
+// que restaura sus planes. Llamarla ANTES de crear los negocios propios de la prueba y restaurar en `after`.
+export async function quietPreexistingBusinesses(db: SupabaseClient): Promise<() => Promise<void>> {
+  const { data, error } = await db.from("businesses").select("id, plan").not("plan", "is", null);
+  if (error) throw new Error(`quietPreexistingBusinesses falló: ${error.message}`);
+  const previous = (data ?? []) as { id: string; plan: string }[];
+  const ids = previous.map((row) => row.id);
+  const startedAt = new Date().toISOString();
+  if (ids.length > 0) {
+    const { error: updateError } = await db.from("businesses").update({ plan: null }).in("id", ids);
+    if (updateError) throw new Error(`quietPreexistingBusinesses falló: ${updateError.message}`);
+  }
+  return async () => {
+    // Red de seguridad: lo que se haya encolado en esos negocios mientras estaban silenciados se borra.
+    if (ids.length > 0) {
+      await db.from("outbox_messages").delete().in("business_id", ids).gte("created_at", startedAt);
+      await db.from("campaigns").delete().in("business_id", ids).gte("created_at", startedAt);
+    }
+    for (const row of previous) {
+      await db.from("businesses").update({ plan: row.plan }).eq("id", row.id);
+    }
+  };
 }

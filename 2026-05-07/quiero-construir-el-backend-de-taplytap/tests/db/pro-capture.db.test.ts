@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { anonClient, createPlate, createUser, randomWhatsapp, serviceClient } from "./helpers";
+import { anonClient, createPlate, createUser, randomWhatsapp, serviceClient, deleteTrackedPlates } from "./helpers";
 
 const db = serviceClient();
 const userIds: string[] = [];
@@ -37,6 +37,7 @@ const visit = (code: string, contactId: string) =>
 
 // Borrar usuarios borra en cascada negocios, beneficios, contactos y feedback.
 after(async () => {
+  await deleteTrackedPlates(db);
   for (const id of userIds) await db.auth.admin.deleteUser(id);
 });
 

@@ -9,7 +9,7 @@ import {
   updateBenefit,
   updateOwnerBusiness,
 } from "@/lib/pro/owner";
-import { createPlate, createUser, serviceClient } from "./helpers";
+import { createPlate, createUser, serviceClient, deleteTrackedPlates } from "./helpers";
 
 const db = serviceClient();
 const userIds: string[] = [];
@@ -24,6 +24,7 @@ const benefit = (title = "WiFi gratis") => ({ kind: "wifi" as const, title, valu
 
 // Borrar usuarios borra en cascada negocios y beneficios.
 after(async () => {
+  await deleteTrackedPlates(db);
   for (const id of userIds) await db.auth.admin.deleteUser(id);
 });
 

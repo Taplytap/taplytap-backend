@@ -70,7 +70,7 @@ export async function drainOutbox(
       const { data, error } = await db.rpc("pro_mark_sent", {
         p_id: id,
         p_provider_message_id: providerMessageId,
-        p_now: new Date().toISOString(),
+        p_now: nowIso,
       });
       if (!error) return data === true;
       const delay = MARK_SENT_RETRY_DELAYS_MS[attempt];
@@ -84,7 +84,7 @@ export async function drainOutbox(
       p_id: id,
       p_error: error,
       p_retry: retry,
-      p_now: new Date().toISOString(),
+      p_now: nowIso,
     });
     if (markError) {
       logServerError("drainOutbox pro_mark_failed", markError);
@@ -110,7 +110,7 @@ export async function drainOutbox(
     // Última revisión de consentimiento y plan, justo antes de llamar al proveedor.
     const { data: begin, error: beginError } = await db.rpc("pro_begin_send", {
       p_id: row.id,
-      p_now: new Date().toISOString(),
+      p_now: nowIso,
     });
     if (beginError) {
       // Un fallo de base nunca convierte un mensaje válido en fallo definitivo: se libera para la próxima corrida.

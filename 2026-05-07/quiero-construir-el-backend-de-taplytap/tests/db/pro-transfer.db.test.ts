@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import { getCapturePreview } from "@/lib/pro/capture-server";
-import { createPlate, createUser, randomWhatsapp, serviceClient } from "./helpers";
+import { createPlate, createUser, randomWhatsapp, serviceClient, deleteTrackedPlates } from "./helpers";
 
 const db = serviceClient();
 const userIds: string[] = [];
@@ -30,6 +30,7 @@ async function capturePlate(owner: string): Promise<{ code: string; businessId: 
 }
 
 after(async () => {
+  await deleteTrackedPlates(db);
   for (const id of userIds) await db.auth.admin.deleteUser(id);
 });
 

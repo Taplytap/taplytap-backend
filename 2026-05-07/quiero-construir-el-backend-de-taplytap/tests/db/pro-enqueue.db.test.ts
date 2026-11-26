@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { registerContact } from "@/lib/pro/capture-server";
 import { runMessagesJob } from "@/lib/pro/job";
 import { canEnqueue, completeCampaigns, enqueueBirthdays, enqueueDueCampaigns, enqueueInactive, enqueueWelcome } from "@/lib/pro/enqueue";
 import { segmentOf, type ContactSegment } from "@/lib/pro/contacts";
 import type { Database } from "@/lib/types";
-import { createPlate, createUser, randomWhatsapp, serviceClient } from "./helpers";
+import { createPlate, createUser, quietPreexistingBusinesses, randomWhatsapp, serviceClient, deleteTrackedPlates } from "./helpers";
 
 const db = serviceClient();
 const typed = db as unknown as SupabaseClient<Database>;
@@ -17,7 +17,17 @@ const LOG = { mode: "log" } as const;
 // 15 jun 2031, 12:00 en Ciudad de México (UTC-6, sin horario de verano).
 const NOON = new Date("2031-06-15T18:00:00Z");
 
+// Pruebas globales: los negocios que ya existían (sembrado local) se silencian mientras corre este archivo.
+let restoreBusinesses: () => Promise<void> = async () => {};
+before(async () => {
+  restoreBusinesses = await quietPreexistingBusinesses(db);
+});
+after(async () => {
+  await restoreBusinesses();
+});
+
 afterEach(async () => {
+  await deleteTrackedPlates(db);
   while (userIds.length > 0) {
     const id = userIds.pop();
     if (id) await db.auth.admin.deleteUser(id);

@@ -1,16 +1,25 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 import { planAllows, type MessageKind } from "@/lib/pro/messaging";
 import { getPlans } from "@/lib/pro/plans";
-import { anonClient, createUser, randomId, randomWhatsapp, serviceClient } from "./helpers";
+import { anonClient, createUser, quietPreexistingBusinesses, randomId, randomWhatsapp, serviceClient } from "./helpers";
 
 const db = serviceClient();
 const userIds: string[] = [];
 
-// Fecha fija para que las pruebas sean deterministas (15 nov 2026, 12:00 en Ciudad de México).
-const T0 = new Date("2026-11-15T18:00:00Z");
-const NOV = "2026-11-01";
+// Fecha fija para que las pruebas sean deterministas (15 nov 2034, 12:00 en Ciudad de México).
+const T0 = new Date("2034-11-15T18:00:00Z");
+const NOV = "2034-11-01";
 const at = (minutes: number): string => new Date(T0.getTime() + minutes * 60_000).toISOString();
+
+// Pruebas globales: los negocios que ya existían (sembrado local) se silencian mientras corre este archivo.
+let restoreBusinesses: () => Promise<void> = async () => {};
+before(async () => {
+  restoreBusinesses = await quietPreexistingBusinesses(db);
+});
+after(async () => {
+  await restoreBusinesses();
+});
 
 // Borrar usuarios borra en cascada negocios, contactos, campañas, cola y uso.
 afterEach(async () => {
@@ -295,7 +304,7 @@ describe("pro_claim_outbox", () => {
     const [fullContact] = await queueMany(full, 1);
     const [roomContact] = await queueMany(room, 1);
     // 1 dic 03:00 UTC sigue siendo 30 nov 21:00 en México: cuenta el uso de noviembre.
-    const rows = await claim(10, 100, "2026-12-01T03:00:00Z");
+    const rows = await claim(10, 100, "2034-12-01T03:00:00Z");
     assert.deepEqual(
       rows.map((row) => row.contact_id),
       [roomContact.id],
@@ -309,7 +318,7 @@ describe("pro_claim_outbox", () => {
     const business = await newBusiness("basico");
     await setUsage(business, 100);
     const [contact] = await queueMany(business, 1);
-    const rows = await claim(10, 100, "2026-12-01T07:00:00Z");
+    const rows = await claim(10, 100, "2034-12-01T07:00:00Z");
     assert.deepEqual(
       rows.map((row) => row.contact_id),
       [contact.id],
@@ -409,7 +418,7 @@ describe("pro_mark_sent", () => {
     const { data } = await db.rpc("pro_mark_sent", {
       p_id: row.id,
       p_provider_message_id: "x",
-      p_now: "2026-12-01T03:00:00Z",
+      p_now: "2034-12-01T03:00:00Z",
     });
     assert.equal(data, true);
     assert.equal(await usageOf(business), 1);
