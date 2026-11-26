@@ -2,15 +2,23 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { PlanTable } from "@/components/pro/admin/PlanTable";
 import { requireAdmin } from "@/lib/auth";
-import { listBusinessesForAdmin } from "@/lib/pro/admin-plans";
+import { listBusinessesForAdmin, type AdminBusinessRow } from "@/lib/pro/admin-plans";
 import { isProCaptureEnabled } from "@/lib/pro/flags";
+import { isMissingSchemaError } from "@/lib/pro/schema-guard";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminProPage() {
   await requireAdmin();
-  const rows = await listBusinessesForAdmin(createSupabaseAdminClient(), new Date());
+  let rows: AdminBusinessRow[] = [];
+  let missingMigrations = false;
+  try {
+    rows = await listBusinessesForAdmin(createSupabaseAdminClient(), new Date());
+  } catch (error) {
+    if (!isMissingSchemaError(error)) throw error;
+    missingMigrations = true;
+  }
 
   return (
     <main className="min-h-screen bg-[#F8FAFC] px-4 py-8 sm:px-6 lg:px-8">
@@ -31,12 +39,18 @@ export default async function AdminProPage() {
             </p>
           ) : null}
         </div>
+        {missingMigrations ? (
+          <p role="status" className="mt-8 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Falta aplicar las migraciones de mensajes.
+          </p>
+        ) : (
         <div className="mt-8">
           <div className="mb-2 hidden gap-3 px-4 text-xs font-semibold uppercase tracking-wide text-slateText lg:grid lg:grid-cols-[2fr_2fr_repeat(2,0.7fr)_1.4fr_1fr_1fr]">
             <span>Negocio</span><span>Dueño</span><span>Placas</span><span>Clientes</span><span>Plan</span><span>Uso del mes</span><span>Último cambio</span>
           </div>
           <PlanTable rows={rows} />
         </div>
+        )}
       </div>
     </main>
   );

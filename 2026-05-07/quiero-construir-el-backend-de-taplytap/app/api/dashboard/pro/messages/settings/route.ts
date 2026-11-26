@@ -8,6 +8,7 @@ import {
   requireOwner,
   saveErrorResponse,
   unauthorizedResponse,
+  unavailableResponse,
 } from "@/lib/pro/owner";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
@@ -42,5 +43,6 @@ export async function PATCH(request: NextRequest) {
   if (result.ok) return NextResponse.json({ settings: result.settings });
   if (result.reason === "invalid") return NextResponse.json({ error: result.error }, { status: 400 });
   if (result.reason === "not_found") return NextResponse.json({ error: "No encontramos tu negocio." }, { status: 404 });
+  if (result.reason === "unavailable") return unavailableResponse();
   return saveErrorResponse();
 }

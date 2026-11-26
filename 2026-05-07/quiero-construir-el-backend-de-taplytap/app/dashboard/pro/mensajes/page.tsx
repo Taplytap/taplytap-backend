@@ -4,9 +4,10 @@ import { Bezel, PRIMARY_BUTTON } from "@/components/pro/owner/Bezel";
 import { OwnerHeader } from "@/components/pro/owner/OwnerHeader";
 import { MessagesClient } from "@/components/pro/owner/messages/MessagesClient";
 import { isProCaptureEnabled } from "@/lib/pro/flags";
-import { getMessagingOverview } from "@/lib/pro/messages-owner";
+import { getMessagingOverview, type MessagingOverview } from "@/lib/pro/messages-owner";
 import { messagingMode } from "@/lib/pro/messaging";
 import { requireOwner } from "@/lib/pro/owner";
+import { isMissingSchemaError } from "@/lib/pro/schema-guard";
 import { buildPlanRequestLink } from "@/lib/pro/whatsapp-link";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
@@ -23,14 +24,28 @@ export default async function MensajesPage() {
   }
 
   const now = new Date();
-  const overview = await getMessagingOverview(createSupabaseAdminClient(), owner.userId, now);
+  let overview: MessagingOverview | null = null;
+  let unavailable = false;
+  try {
+    overview = await getMessagingOverview(createSupabaseAdminClient(), owner.userId, now);
+  } catch (error) {
+    // Migraciones de mensajes sin aplicar: un estado tranquilo en vez de un error 500.
+    if (!isMissingSchemaError(error)) throw error;
+    unavailable = true;
+  }
 
   return (
     <main className="mx-auto w-full max-w-[880px] px-4 pb-20 pt-4 sm:px-6 lg:px-10 lg:pt-8">
       <OwnerHeader backHref="/dashboard/pro" backLabel="Tu panel" />
       <h1 className="mt-8 font-display text-[34px] leading-[1.02] tracking-[-0.015em] lg:mt-12 lg:text-[44px]">Mensajes</h1>
       <div className="mt-6 lg:mt-8">
-        {overview ? (
+        {unavailable ? (
+          <Bezel>
+            <p role="status" className="text-[15px] font-medium">
+              Los mensajes aún no están disponibles.
+            </p>
+          </Bezel>
+        ) : overview ? (
           <MessagesClient
             overview={overview}
             // Solo un booleano: el modo y las llaves de envío nunca llegan al navegador.

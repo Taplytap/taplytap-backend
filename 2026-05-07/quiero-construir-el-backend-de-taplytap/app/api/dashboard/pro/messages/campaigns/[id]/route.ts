@@ -8,6 +8,7 @@ import {
   requireOwner,
   saveErrorResponse,
   unauthorizedResponse,
+  unavailableResponse,
 } from "@/lib/pro/owner";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
@@ -32,5 +33,6 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
   const result = await cancelCampaign(createSupabaseAdminClient(), owner.userId, params.id);
   if (result.ok) return NextResponse.json({ ok: true });
   if (result.reason === "not_found") return NextResponse.json(NOT_FOUND, { status: 404 });
+  if (result.reason === "unavailable") return unavailableResponse();
   return saveErrorResponse();
 }

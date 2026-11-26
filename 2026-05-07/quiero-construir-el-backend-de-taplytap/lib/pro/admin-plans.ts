@@ -5,6 +5,11 @@ import { isUuid } from "@/lib/pro/owner";
 import type { PlanId } from "@/lib/pro/plans";
 import type { Database } from "@/lib/types";
 
+// Error de base con su código (sin el mensaje original) para poder reconocer migraciones sin aplicar.
+function dbError(where: string, error: { code?: string }): Error {
+  return Object.assign(new Error(`${where} falló`), { code: error.code });
+}
+
 // Pantalla de administración de planes. Solo con el cliente admin y sin sesión: quien llama ya validó
 // que es administrador.
 
@@ -40,7 +45,7 @@ export async function listBusinessesForAdmin(db: Db, now: Date): Promise<AdminBu
     .select("id, name, owner_user_id, plan, plan_set_at")
     .order("name", { ascending: true })
     .limit(MAX_BUSINESSES);
-  if (error) throw new Error(`listBusinessesForAdmin: ${error.message}`);
+  if (error) throw dbError("listBusinessesForAdmin", error);
 
   const month = monthKey(now);
   const rows = await Promise.all(
@@ -81,7 +86,7 @@ export async function setBusinessPlan(
     .update({ plan, plan_set_at: now.toISOString() })
     .eq("id", businessId)
     .select("id");
-  if (error) throw new Error(`setBusinessPlan: ${error.message}`);
+  if (error) throw dbError("setBusinessPlan", error);
   if (!data || data.length === 0) return { ok: false, reason: "not_found" };
   return { ok: true };
 }

@@ -11,6 +11,7 @@ import {
   type MessagingMode,
 } from "@/lib/pro/messaging";
 import { getOwnerBusiness, isUuid } from "@/lib/pro/owner";
+import { isMissingSchemaError } from "@/lib/pro/schema-guard";
 import type { PlanId } from "@/lib/pro/plans";
 import { logServerError } from "@/lib/server-log";
 import type { Business, Campaign, CampaignSegment, CampaignStatus, Database } from "@/lib/types";
@@ -43,7 +44,8 @@ export type MessagingOverview = {
 };
 export type CampaignInput = { segment: string; text: unknown; scheduledFor: Date | null };
 type Invalid = { ok: false; reason: "invalid"; error: string };
-type Failure = { ok: false; reason: "not_found" | "error" };
+// "unavailable": las tablas o columnas de mensajes todavía no existen (migraciones sin aplicar).
+type Failure = { ok: false; reason: "not_found" | "error" | "unavailable" };
 
 export const QUOTA_ERROR = "Ya usaste tus campañas de este mes.";
 export const WINDOW_ERROR = "Elige una fecha dentro de los próximos 60 días.";
@@ -64,9 +66,12 @@ const FIELDS = {
   inactiveOn: { kind: "inactive", column: "inactive_on" },
 } as const satisfies Record<keyof AutomationSettings, { kind: MessageKind; column: string }>;
 
+// El error lanzado conserva el código de base (sin el mensaje, que podría traer datos) para que quien
+// llama distinga "faltan las migraciones" de un fallo cualquiera con isMissingSchemaError.
 function fail(where: string, error: unknown): never {
   logServerError(`pro/messages-owner ${where}`, error);
-  throw new Error("No se pudieron leer los mensajes.");
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+  throw Object.assign(new Error("No se pudieron leer los mensajes."), { code: typeof code === "string" ? code : undefined });
 }
 
 function invalid(error: string): Invalid {
@@ -228,7 +233,7 @@ export async function updateSettings(
     .single();
   if (error || !data) {
     logServerError("pro/messages-owner updateSettings", error);
-    return { ok: false, reason: "error" };
+    return { ok: false, reason: isMissingSchemaError(error) ? "unavailable" : "error" };
   }
   return { ok: true, settings: { welcomeOn: data.welcome_on, birthdayOn: data.birthday_on, inactiveOn: data.inactive_on } };
 }
@@ -286,8 +291,8 @@ export async function createCampaign(
       if ((removed ?? []).length > 0) return invalid(QUOTA_ERROR);
     }
     return { ok: true, campaign: serializeCampaign(data) };
-  } catch {
-    return { ok: false, reason: "error" };
+  } catch (error) {
+    return { ok: false, reason: isMissingSchemaError(error) ? "unavailable" : "error" };
   }
 }
 
@@ -307,7 +312,7 @@ export async function cancelCampaign(db: Db, userId: string, campaignId: string)
     .maybeSingle();
   if (error) {
     logServerError("pro/messages-owner cancelCampaign", error);
-    return { ok: false, reason: "error" };
+    return { ok: false, reason: isMissingSchemaError(error) ? "unavailable" : "error" };
   }
   return data ? { ok: true } : { ok: false, reason: "not_found" };
 }

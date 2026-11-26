@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminUser } from "@/lib/auth";
 import { isPlanId, setBusinessPlan } from "@/lib/pro/admin-plans";
-import { isUuid, readJsonBody } from "@/lib/pro/owner";
+import { isUuid, readJsonBody, unavailableResponse } from "@/lib/pro/owner";
+import { isMissingSchemaError } from "@/lib/pro/schema-guard";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { getRequestOrigin } from "@/lib/security";
 import { logServerError } from "@/lib/server-log";
@@ -27,6 +28,7 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     if (result.reason === "not_found") return NextResponse.json({ error: "Negocio no encontrado." }, { status: 404 });
     return NextResponse.json({ error: "Plan inválido." }, { status: 400 });
   } catch (error) {
+    if (isMissingSchemaError(error)) return unavailableResponse();
     logServerError("PATCH /api/admin/pro/businesses/[id]/plan", error);
     return NextResponse.json({ error: "No pudimos guardar el plan." }, { status: 500 });
   }

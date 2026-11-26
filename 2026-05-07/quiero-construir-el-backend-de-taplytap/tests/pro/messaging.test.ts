@@ -147,7 +147,8 @@ test("validateCampaignText: sin enlaces", () => {
   for (const t of ["mira http://x.mx", "HTTPS://x.mx", "entra a www.cafe.mx", "WWW.cafe.mx", "cafe.com/oferta", "Cafe.COM/oferta"]) {
     assert.deepEqual(validateCampaignText(t), err, t);
   }
-  assert.equal(validateCampaignText("Ven por tu café.com amigos").ok, true);
+  // Un dominio suelto, aunque no tenga "/", también es un enlace.
+  assert.equal(validateCampaignText("Ven por tu café.com amigos").ok, false);
 });
 
 test("dedupeKey: formato por tipo", () => {
@@ -209,4 +210,65 @@ test("firstNameOf: sin nada usable devuelve cliente", () => {
     assert.equal(firstNameOf(t), "cliente", t);
   }
   assert.equal(firstNameOf("Ana 😀"), "Ana");
+});
+
+// --- Enlaces y dominios en el texto de una campaña ------------------------------------------------
+
+const LINK_ERROR = "No incluyas enlaces en el mensaje.";
+
+test("validateCampaignText rechaza enlaces y dominios", () => {
+  const rejected = [
+    "Entra a http://promo.mx hoy",
+    "Mira https://x.co/abc",
+    "Visita www.cafesol.mx",
+    "Visita WWW.cafesol.mx",
+    "bit.ly/x",
+    "Escríbenos en promo.mx",
+    "Compra en tienda.com ya",
+    "Ve a tienda.com.",
+    "Ve a tienda.com/ofertas",
+    "Ve a tienda.com, es gratis",
+    "Visita cafe.sol.mx hoy",
+    "Ve a pro​mo.mx hoy",
+    "Ve a h​ttp://x",
+    "Sigue en insta.gram/cafe",
+    "Mira tienda.shop!",
+    "Mira promo.MX",
+  ];
+  for (const text of rejected) {
+    assert.deepEqual(validateCampaignText(text), { ok: false, error: LINK_ERROR }, text);
+  }
+});
+
+test("validateCampaignText permite precios, abreviaturas y puntuación normal", () => {
+  const allowed = [
+    "Hoy 2x1 en cafés de 4 p.m. a 6 p.m.",
+    "Café a 2.50 solo hoy",
+    "Pregunta por Sr. Juan en caja",
+    "Dr. López te espera",
+    "Llega a las 5.30 y llévate un postre",
+    "Hola, 20% de descuento. Ven pronto",
+    "Descuento del 10.5% en todo",
+    "Tel 33.1234.5678 para reservar",
+    "etc. etc. y más",
+    "Ven a las 9 a.m. por tu café",
+    "Promo válida del 1.o al 5.o de mes",
+    "Lic. Ana te atiende hoy",
+    "Sra. Pérez, te esperamos con pan fresco",
+    "Ing. Ruiz abre a las 8 a.m. en punto",
+    "Agua de 1.5 L por solo 12.90",
+    "Pasa a las 7 p.m. por tu pan dulce",
+  ];
+  for (const text of allowed) {
+    assert.deepEqual(validateCampaignText(text), { ok: true, text }, text);
+  }
+});
+
+test("buildTemplate limpia el nombre del negocio como los avisos del webhook", () => {
+  const long = "N".repeat(80);
+  assert.equal(buildTemplate("welcome", { firstName: "Ana", businessName: long }).params[1], "N".repeat(60));
+  assert.equal(buildTemplate("welcome", { firstName: "Ana", businessName: "Café https://evil.mx Sol" }).params[1], "Café Sol");
+  assert.equal(buildTemplate("welcome", { firstName: "Ana", businessName: "www.evil.mx" }).params[1], "tu negocio favorito");
+  assert.equal(buildTemplate("birthday", { firstName: "Ana", businessName: "   " }).params[1], "tu negocio favorito");
+  assert.equal(buildTemplate("welcome", { firstName: "Ana", businessName: "😀".repeat(70) }).params[1], "😀".repeat(60));
 });

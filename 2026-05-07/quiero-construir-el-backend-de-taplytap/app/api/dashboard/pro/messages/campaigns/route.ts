@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isProCaptureEnabled } from "@/lib/pro/flags";
+import { isMissingSchemaError } from "@/lib/pro/schema-guard";
 import { messagingMode } from "@/lib/pro/messaging";
 import { WINDOW_ERROR, createCampaign, listCampaigns } from "@/lib/pro/messages-owner";
 import {
   disabledResponse,
   forbiddenOriginResponse,
   readJsonBody,
+  unavailableResponse,
   requireOwner,
   saveErrorResponse,
   unauthorizedResponse,
@@ -23,6 +25,7 @@ export async function GET() {
     const campaigns = await listCampaigns(createSupabaseAdminClient(), owner.userId);
     return NextResponse.json({ campaigns });
   } catch (error) {
+    if (isMissingSchemaError(error)) return unavailableResponse();
     logServerError("GET /api/dashboard/pro/messages/campaigns", error);
     return saveErrorResponse();
   }
@@ -56,5 +59,6 @@ export async function POST(request: NextRequest) {
   if (result.ok) return NextResponse.json({ campaign: result.campaign }, { status: 201 });
   if (result.reason === "invalid") return NextResponse.json({ error: result.error }, { status: 400 });
   if (result.reason === "not_found") return NextResponse.json({ error: "No encontramos tu negocio." }, { status: 404 });
+  if (result.reason === "unavailable") return unavailableResponse();
   return saveErrorResponse();
 }

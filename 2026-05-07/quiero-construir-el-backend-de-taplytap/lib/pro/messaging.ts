@@ -108,13 +108,24 @@ export function renderPreview(msg: TemplateMessage): string {
   return template.text.replace(/\{\{(\d+)\}\}/g, (_match, n: string) => msg.params[Number(n) - 1] ?? "");
 }
 
+// "palabra.dominio" seguido de fin, espacio, diagonal o puntuación: bit.ly/x, promo.mx, tienda.com.
+// Los precios (2.50) y las abreviaturas de una letra (p.m., a.m.) no coinciden. Se construye con RegExp()
+// porque el target de tsconfig no admite la bandera u en literales.
+const DOMAIN_LIKE = new RegExp("[\\p{L}\\p{N}-]+\\.\\p{L}{2,}(?=$|[\\s/.,;:!?)\\]\"'])", "iu");
+const INVISIBLE = /[\u00ad\u200b-\u200f\u2060\ufeff]/g;
+
+function looksLikeLink(text: string): boolean {
+  const visible = text.replace(INVISIBLE, "");
+  return /http|www\./i.test(visible) || DOMAIN_LIKE.test(visible);
+}
+
 export function validateCampaignText(raw: unknown): { ok: true; text: string } | { ok: false; error: string } {
   const text = typeof raw === "string" ? raw.trim() : "";
   if (!text) return { ok: false, error: "Escribe tu mensaje." };
   if (Array.from(text).length > CAMPAIGN_MAX) return { ok: false, error: "Máximo 160 caracteres." };
   if (/[\r\n\t]/.test(text)) return { ok: false, error: "Escribe el mensaje en una sola línea." };
   if (hasInvalidText(text, false)) return { ok: false, error: "Escribe tu mensaje." };
-  if (/http|www\.|\.com\//i.test(text)) return { ok: false, error: "No incluyas enlaces en el mensaje." };
+  if (looksLikeLink(text)) return { ok: false, error: "No incluyas enlaces en el mensaje." };
   return { ok: true, text };
 }
 

@@ -42,6 +42,11 @@ export function disabledResponse() {
   return NextResponse.json({ error: "No disponible." }, { status: 404 });
 }
 
+// Las tablas de mensajes todavía no existen en la base (migraciones sin aplicar).
+export function unavailableResponse() {
+  return NextResponse.json({ error: "No disponible todavía." }, { status: 503 });
+}
+
 export function saveErrorResponse() {
   return NextResponse.json({ error: SAVE_ERROR_MESSAGE }, { status: 500 });
 }
