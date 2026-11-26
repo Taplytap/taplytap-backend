@@ -198,3 +198,24 @@ test("safeBusinessName: sin nada usable devuelve null", () => {
   assert.equal(safeBusinessName("   \n\t "), null);
   assert.equal(safeBusinessName("https://x.com"), null);
 });
+
+test("verifySignature acepta bytes (Buffer) y los firma exactos, incluso si no son UTF-8 válido", () => {
+  const bytes = Buffer.from([0x7b, 0xff, 0xfe, 0x7d]);
+  const header = `sha256=${createHmac("sha256", SECRET).update(bytes).digest("hex")}`;
+  assert.equal(verifySignature(bytes, header, SECRET), true);
+  // Decodificar y volver a codificar cambia los bytes: la firma ya no coincide.
+  assert.equal(verifySignature(bytes.toString("utf8"), header, SECRET), false);
+  assert.equal(verifySignature(Buffer.from(BODY), `sha256=${sign(BODY)}`, SECRET), true);
+});
+
+test("ignora los cambios de otro número de WhatsApp si el emisor está configurado", () => {
+  const mine = { metadata: { phone_number_id: "111" }, messages: [{ from: "3312345678", id: "m1", type: "text", text: { body: "hola" } }] };
+  const other = { metadata: { phone_number_id: "999" }, messages: [{ from: "3312345679", id: "m2", type: "text", text: { body: "BAJA" } }], statuses: [{ id: "s1", status: "failed" }] };
+  const noMetadata = { messages: [{ from: "3312345670", id: "m3", type: "text", text: { body: "ok" } }] };
+  const body = { entry: [{ changes: [{ value: mine }, { value: other }, { value: noMetadata }] }] };
+  assert.deepEqual(parseWebhook(body, { phoneNumberId: "111" }).inbound.map((m) => m.messageId), ["m1", "m3"]);
+  assert.deepEqual(parseWebhook(body, { phoneNumberId: "111" }).statuses, []);
+  // Sin configuración no se filtra nada.
+  assert.equal(parseWebhook(body).inbound.length, 3);
+  assert.equal(parseWebhook(body).statuses.length, 1);
+});

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { MessageSender } from "@/lib/pro/sender";
-import { handleWebhook, type InboundMessage, type ParsedWebhook } from "@/lib/pro/whatsapp-webhook";
+import { handleWebhook, processWebhook, purgeOldWebhookData, type InboundMessage, type ParsedWebhook } from "@/lib/pro/whatsapp-webhook";
 import type { Database } from "@/lib/types";
 import { createPlate, createUser, randomId, randomWhatsapp, serviceClient } from "./helpers";
 
@@ -96,11 +96,11 @@ async function addOutbox(
   return data?.id as string;
 }
 
-type Wrap = { failRpc?: string[]; failEventDelete?: boolean };
+type Wrap = { failRpc?: string[]; failEventDelete?: boolean; code?: string };
 
 // Cliente que falla donde se le pide: supabase-js devuelve { error }, no lanza.
 function wrap(options: Wrap): SupabaseClient<Database> {
-  const boom = { data: null, error: { message: "fallo simulado" } };
+  const boom = { data: null, error: { message: "fallo simulado", code: options.code } };
   const proxy = new Proxy(typed, {
     get(target, prop) {
       if (prop === "rpc") {
@@ -333,8 +333,11 @@ describe("webhook entrante de WhatsApp", () => {
     const counts = await handleWebhook(typed, sender, parsed, NOW);
     const again = await handleWebhook(typed, sender, parsed, NOW);
 
-    assert.equal(counts.statuses, 2);
-    assert.equal(again.duplicates, 2);
+    // Solo los fallos de entrega se procesan y se registran; delivered/sent/read se ignoran.
+    assert.equal(counts.statuses, 1);
+    assert.equal(again.duplicates, 1);
+    const { data: recorded } = await db.from("webhook_events").select("provider_event_id").in("provider_event_id", [`status:${wamid}:delivered`, `status:${wamid}:failed`]);
+    assert.deepEqual(recorded?.map((row) => row.provider_event_id), [`status:${wamid}:failed`]);
     assert.deepEqual(await outboxOf(outboxId), { status: "sent", skip_reason: null, last_error: "Entrega fallida (code 131026)", attempts: 1 });
     const { data: usage } = await db.from("message_usage").select("sent").eq("business_id", a.id).single();
     assert.equal(usage?.sent, 7);
@@ -385,5 +388,97 @@ describe("webhook entrante de WhatsApp", () => {
     assert.notEqual(rpc.error, null);
     const read = await anon.from("webhook_events").select("*");
     assert.deepEqual(read.data ?? [], []);
+  });
+});
+
+describe("webhook con los mensajes apagados (repliesEnabled: false)", () => {
+  const OFF = { repliesEnabled: false } as const;
+
+  it("una baja firmada se aplica: contacto dado de baja, lo encolado se omite y nunca se llama al remitente", async () => {
+    const phone = newPhone();
+    const a = await newBusiness("Cafe Sol");
+    const contact = await newContact(a.id, phone);
+    await addOutbox(a.id, contact, "sent", { sent_at: "2030-06-01T10:00:00Z", provider_message_id: randomId("w") });
+    const queued = await addOutbox(a.id, contact, "queued");
+    const sender = recorder();
+
+    const parsed = inbound(phone, "BAJA");
+    const counts = await handleWebhook(typed, sender, parsed, NOW, OFF);
+
+    assert.equal(counts.optOuts, 1);
+    assert.equal(counts.replies, 0);
+    assert.equal(sender.texts.length, 0);
+    assert.notEqual((await contactOf(contact)).opted_out_at, null);
+    assert.deepEqual(await outboxOf(queued), { status: "skipped", skip_reason: "opted_out", last_error: null, attempts: 0 });
+    // El evento queda registrado: un reintento de Meta no lo procesa dos veces.
+    const { data } = await db.from("webhook_events").select("provider_event_id").eq("provider_event_id", parsed.inbound[0].messageId);
+    assert.equal(data?.length, 1);
+    const { data: touched } = await db.from("inbound_autoreplies").select("whatsapp").eq("whatsapp", phone);
+    assert.deepEqual(touched, []);
+  });
+
+  it("un texto cualquiera y los estados no hacen nada ni se registran", async () => {
+    const phone = newPhone();
+    const a = await newBusiness();
+    const contact = await newContact(a.id, phone);
+    const wamid = randomId("wamid.OUT");
+    const outboxId = await addOutbox(a.id, contact, "sent", { sent_at: "2030-06-01T10:00:00Z", provider_message_id: wamid });
+    const sender = recorder();
+    const generic = inbound(phone, "hola");
+    eventIds.push(`status:${wamid}:failed`);
+
+    const counts = await handleWebhook(
+      typed,
+      sender,
+      { inbound: generic.inbound, statuses: [{ providerMessageId: wamid, status: "failed", error: "Entrega fallida (code 131026)" }] },
+      NOW,
+      OFF,
+    );
+
+    assert.deepEqual(counts, { inbound: 0, duplicates: 0, optOuts: 0, replies: 0, statuses: 0 });
+    assert.equal(sender.texts.length, 0);
+    assert.equal((await outboxOf(outboxId)).last_error, null);
+    const { data } = await db
+      .from("webhook_events")
+      .select("provider_event_id")
+      .in("provider_event_id", [generic.inbound[0].messageId, `status:${wamid}:failed`]);
+    assert.deepEqual(data, []);
+  });
+
+  it("si faltan las tablas de mensajes (código 42P01 / PGRST205 / PGRST202 / 42883) responde 200; otro error de base, 500", async () => {
+    const payload = inbound(newPhone(), "BAJA");
+    for (const code of ["42P01", "42883", "PGRST202", "PGRST205"]) {
+      const outcome = await processWebhook(wrap({ failRpc: ["pro_record_webhook_event"], code }), recorder(), payload, NOW, OFF);
+      assert.deepEqual(outcome, { status: 200 }, code);
+    }
+    const other = await processWebhook(wrap({ failRpc: ["pro_record_webhook_event"], code: "XX000" }), recorder(), payload, NOW, OFF);
+    assert.deepEqual(other, { status: 500 });
+    const none = await processWebhook(wrap({ failRpc: ["pro_record_webhook_event"] }), recorder(), payload, NOW, OFF);
+    assert.deepEqual(none, { status: 500 });
+  });
+});
+
+describe("purgeOldWebhookData", () => {
+  it("borra eventos y turnos de respuesta de más de 30 días y conserva los recientes", async () => {
+    const oldPhone = newPhone();
+    const freshPhone = newPhone();
+    const oldEvent = randomId("evt.old");
+    const freshEvent = randomId("evt.new");
+    eventIds.push(oldEvent, freshEvent);
+    await db.from("webhook_events").insert([
+      { provider_event_id: oldEvent, kind: "inbound", received_at: new Date(NOW.getTime() - 31 * 86_400_000).toISOString() },
+      { provider_event_id: freshEvent, kind: "inbound", received_at: new Date(NOW.getTime() - 29 * 86_400_000).toISOString() },
+    ]);
+    await db.from("inbound_autoreplies").insert([
+      { whatsapp: oldPhone, last_reply_at: new Date(NOW.getTime() - 31 * 86_400_000).toISOString() },
+      { whatsapp: freshPhone, last_reply_at: new Date(NOW.getTime() - 29 * 86_400_000).toISOString() },
+    ]);
+
+    await purgeOldWebhookData(typed, NOW);
+
+    const { data: events } = await db.from("webhook_events").select("provider_event_id").in("provider_event_id", [oldEvent, freshEvent]);
+    assert.deepEqual(events?.map((row) => row.provider_event_id), [freshEvent]);
+    const { data: replies } = await db.from("inbound_autoreplies").select("whatsapp").in("whatsapp", [oldPhone, freshPhone]);
+    assert.deepEqual(replies?.map((row) => row.whatsapp), [freshPhone]);
   });
 });

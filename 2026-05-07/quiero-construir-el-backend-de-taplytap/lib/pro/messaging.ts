@@ -34,7 +34,8 @@ const TEMPLATE_BY_KIND: Record<MessageKind, string> = {
   campaign: "taplytap_aviso",
 };
 
-const FALLBACK_BUSINESS = "tu negocio favorito";
+export const FALLBACK_BUSINESS = "tu negocio favorito";
+const MAX_BUSINESS_NAME = 60;
 const FALLBACK_NAME = "cliente";
 const CAMPAIGN_MAX = 160;
 
@@ -67,6 +68,21 @@ export function canSchedule(plan: PlanId | null): boolean {
   return plan === "pro";
 }
 
+// Nombre del negocio apto para ir dentro de un mensaje: lo escribe el dueño, así que se limpia.
+// Sin saltos de línea ni caracteres de control, sin URLs, espacios colapsados y máximo 60 caracteres.
+export function safeBusinessName(name: string | null): string | null {
+  if (!name) return null;
+  const cleaned = name
+    .replace(/\s/g, " ")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, "")
+    .replace(/\S*:\/\/\S*/g, " ")
+    .replace(/\b(?:https?|www)\S*/gi, " ")
+    .replace(/ +/g, " ")
+    .trim();
+  const capped = Array.from(cleaned).slice(0, MAX_BUSINESS_NAME).join("").trim();
+  return capped || null;
+}
+
 // La API de plantillas no admite saltos de línea, tabulaciones ni más de 4 espacios seguidos.
 function normalizeParam(value: string): string {
   return value.replace(/[\r\n\t]+/g, " ").replace(/ {5,}/g, " ").trim();
@@ -77,7 +93,7 @@ export function buildTemplate(
   input: { firstName: string; businessName: string; campaignText?: string },
 ): TemplateMessage {
   const firstName = normalizeParam(input.firstName) || FALLBACK_NAME;
-  const businessName = normalizeParam(input.businessName) || FALLBACK_BUSINESS;
+  const businessName = normalizeParam(safeBusinessName(input.businessName) ?? "") || FALLBACK_BUSINESS;
   const templateName = TEMPLATE_BY_KIND[kind];
   if (kind !== "campaign") return { templateName, params: [firstName, businessName] };
   const campaignText = normalizeParam(typeof input.campaignText === "string" ? input.campaignText : "");

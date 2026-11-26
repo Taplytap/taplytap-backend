@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { completeCampaigns, enqueueBirthdays, enqueueDueCampaigns, enqueueInactive } from "@/lib/pro/enqueue";
 import { messagingMode } from "@/lib/pro/messaging";
 import { drainOutbox, type DrainSummary } from "@/lib/pro/outbox";
+import { purgeOldWebhookData } from "@/lib/pro/whatsapp-webhook";
 import { senderFromEnv, type MessageSender } from "@/lib/pro/sender";
 import type { Database } from "@/lib/types";
 import { logServerError } from "@/lib/server-log";
@@ -109,6 +110,12 @@ export async function runMessagesJob(deps: JobDeps): Promise<JobResult> {
     // 3) Con el tiempo que queda se envía lo recién encolado (si queda poco, la próxima corrida lo hace).
     const left = TOTAL_BUDGET_MS - (clock() - startedAt);
     const secondDrain = left >= MIN_SECOND_DRAIN_MS ? await drainOutbox(db, sender, { ...drainBase, budgetMs: left }) : EMPTY_DRAIN;
+
+    // Limpieza de los registros del webhook (más de 30 días): una vez por corrida, sin afectar nada más.
+    await attempt("purge webhook data", async () => {
+      await purgeOldWebhookData(db, deps.now);
+      return 0;
+    });
 
     const campaignsCompleted = await attempt("complete campaigns", () => completeCampaigns(db, deps.now));
     return {

@@ -104,7 +104,7 @@ Todo esto requiere la aprobación de Isaac. En orden:
    - `WHATSAPP_WEBHOOK_VERIFY_TOKEN`: una palabra que tú eliges; Meta la pide al registrar el webhook.
 - [ ] En Meta, configurar el webhook con la URL `https://taplytap.io/api/webhooks/whatsapp` y ese mismo token de verificación.
 - [ ] Programar el trabajo `/api/jobs/pro-messages` (método POST, con el secreto) cada 15 minutos. Ojo: el plan gratuito de Vercel solo permite una ejecución al día; hace falta un plan de pago o un programador externo.
-- [ ] Aplicar las dos migraciones nuevas, en este orden y después de las anteriores: `supabase/migrations/20261126_pro_messaging.sql` y `supabase/migrations/20261126b_pro_webhook.sql`.
+- [ ] Aplicar las dos migraciones nuevas, en este orden y después de las anteriores: `supabase/migrations/20261126_pro_messaging.sql` y `supabase/migrations/20261127_pro_webhook.sql`.
 
 **Límites, con honestidad:**
 - Una cuenta de WhatsApp Business sin verificar solo puede escribir a 250 personas distintas cada 24 horas.

@@ -1,9 +1,13 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizeWhatsapp } from "@/lib/pro/early-access";
-import { isOptOutText } from "@/lib/pro/messaging";
+import { isOptOutText, safeBusinessName } from "@/lib/pro/messaging";
+import { isMissingSchemaError } from "@/lib/pro/schema-guard";
 import type { MessageSender } from "@/lib/pro/sender";
+import { logServerError } from "@/lib/server-log";
 import type { Database } from "@/lib/types";
+
+export { safeBusinessName };
 
 type Db = SupabaseClient<Database>;
 
@@ -24,17 +28,17 @@ export type WebhookCounts = {
 
 const SIGNATURE_PREFIX = "sha256=";
 const MAX_TEXT = 1000;
-const MAX_BUSINESS_NAME = 60;
+const RETENTION_MS = 30 * 24 * 3_600_000;
 const STATUS_VALUES = new Set(["sent", "delivered", "read", "failed"]);
 const AUTOREPLY_FALLBACK = "Este número solo envía avisos. Si quieres dejar de recibirlos, responde BAJA.";
 
-// HMAC-SHA256 del cuerpo crudo, cabecera "sha256=<hex>". Comparación en tiempo constante.
-export function verifySignature(rawBody: string, header: string | null, secret: string): boolean {
+// HMAC-SHA256 de los bytes exactos del cuerpo (Buffer; un string se toma como UTF-8), cabecera "sha256=<hex>". Comparación en tiempo constante.
+export function verifySignature(rawBody: Buffer | string, header: string | null, secret: string): boolean {
   if (!header || !secret || !header.startsWith(SIGNATURE_PREFIX)) return false;
   const hex = header.slice(SIGNATURE_PREFIX.length);
   if (!/^[0-9a-fA-F]{64}$/.test(hex)) return false;
   const given = Buffer.from(hex, "hex");
-  const expected = createHmac("sha256", secret).update(Buffer.from(rawBody, "utf8")).digest();
+  const expected = createHmac("sha256", secret).update(typeof rawBody === "string" ? Buffer.from(rawBody, "utf8") : rawBody).digest();
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
@@ -71,7 +75,7 @@ function statusError(status: Record<string, unknown>): string {
 }
 
 // Tolerante: lo que no entiende lo ignora. Nunca lanza.
-export function parseWebhook(body: unknown): ParsedWebhook {
+export function parseWebhook(body: unknown, opts: { phoneNumberId?: string } = {}): ParsedWebhook {
   const result: ParsedWebhook = { inbound: [], statuses: [] };
   if (!isRecord(body)) return result;
 
@@ -80,6 +84,9 @@ export function parseWebhook(body: unknown): ParsedWebhook {
     for (const change of asArray(entry.changes)) {
       if (!isRecord(change) || !isRecord(change.value)) continue;
       const value = change.value;
+      // Un evento de otro número de WhatsApp (el mismo app puede tener varios) no es de este emisor.
+      const metadata = isRecord(value.metadata) ? str(value.metadata.phone_number_id) : null;
+      if (opts.phoneNumberId && metadata !== null && metadata !== opts.phoneNumberId) continue;
 
       for (const message of asArray(value.messages)) {
         if (!isRecord(message)) continue;
@@ -107,24 +114,9 @@ export function parseWebhook(body: unknown): ParsedWebhook {
   return result;
 }
 
-// Nombre del negocio apto para ir dentro de un mensaje: lo escribe el dueño, así que se limpia.
-// Sin saltos de línea ni caracteres de control, sin URLs, espacios colapsados y máximo 60 caracteres.
-export function safeBusinessName(name: string | null): string | null {
-  if (!name) return null;
-  const cleaned = name
-    .replace(/\s/g, " ")
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, "")
-    .replace(/\S*:\/\/\S*/g, " ")
-    .replace(/\b(?:https?|www)\S*/gi, " ")
-    .replace(/ +/g, " ")
-    .trim();
-  const capped = Array.from(cleaned).slice(0, MAX_BUSINESS_NAME).join("").trim();
-  return capped || null;
-}
-
 async function recordEvent(db: Db, eventId: string, kind: string): Promise<boolean> {
   const { data, error } = await db.rpc("pro_record_webhook_event", { p_event_id: eventId, p_kind: kind });
-  if (error) throw new Error("webhook: no se pudo registrar el evento");
+  if (error) fail("no se pudo registrar el evento", error);
   return data === true;
 }
 
@@ -132,7 +124,7 @@ async function recordEvent(db: Db, eventId: string, kind: string): Promise<boole
 // El borrado se revisa: si también falla, se lanza para que quede a la vista en los registros.
 async function forgetEvent(db: Db, eventId: string): Promise<void> {
   const { error } = await db.from("webhook_events").delete().eq("provider_event_id", eventId);
-  if (error) fail("no se pudo olvidar el evento");
+  if (error) fail("no se pudo olvidar el evento", error);
 }
 
 // Registra el evento y luego actúa. Devuelve false si ya estaba registrado (duplicado).
@@ -147,8 +139,18 @@ async function recordThenAct(db: Db, eventId: string, kind: string, act: () => P
   return true;
 }
 
-function fail(context: string): never {
-  throw new Error(`webhook: ${context}`);
+// Error de base con el código de Postgres/PostgREST (sin mensaje original: podría traer datos personales).
+export class WebhookDbError extends Error {
+  readonly code: string | undefined;
+  constructor(context: string, code?: string) {
+    super(`webhook: ${context}`);
+    this.name = "WebhookDbError";
+    this.code = code;
+  }
+}
+
+function fail(context: string, error?: { code?: string } | null): never {
+  throw new WebhookDbError(context, error?.code);
 }
 
 type ContactRef = { id: string; business_id: string };
@@ -161,13 +163,13 @@ async function lastBusinessFor(db: Db, contactIds: string[]): Promise<string | n
     .in("contact_id", contactIds)
     .order("sent_at", { ascending: false })
     .limit(1);
-  if (error) fail("outbox");
+  if (error) fail("outbox", error);
   return data?.[0]?.business_id ?? null;
 }
 
 async function businessNames(db: Db, ids: string[]): Promise<Map<string, { name: string; owner: string }>> {
   const { data, error } = await db.from("businesses").select("id, name, owner_user_id").in("id", ids);
-  if (error) fail("businesses");
+  if (error) fail("businesses", error);
   return new Map((data ?? []).map((b) => [b.id, { name: b.name, owner: b.owner_user_id }]));
 }
 
@@ -179,7 +181,7 @@ async function businessWhatsapp(db: Db, ownerUserId: string): Promise<string | n
     .eq("owner_user_id", ownerUserId)
     .not("whatsapp", "is", null)
     .order("created_at", { ascending: true });
-  if (error) fail("plates");
+  if (error) fail("plates", error);
   for (const row of data ?? []) {
     const phone = row.whatsapp ? normalizeWhatsapp(row.whatsapp) : null;
     if (phone) return phone;
@@ -189,7 +191,7 @@ async function businessWhatsapp(db: Db, ownerUserId: string): Promise<string | n
 
 async function contactsOf(db: Db, whatsapp: string): Promise<ContactRef[]> {
   const { data, error } = await db.from("contacts").select("id, business_id").eq("whatsapp", whatsapp);
-  if (error) fail("contacts");
+  if (error) fail("contacts", error);
   return data ?? [];
 }
 
@@ -205,7 +207,7 @@ async function sendOnce(
 ): Promise<boolean> {
   if (!sender?.sendText) return false;
   const { data: allowed, error } = await db.rpc("pro_touch_autoreply", { p_whatsapp: to, p_now: now.toISOString() });
-  if (error) fail("autoreply");
+  if (error) fail("autoreply", error);
   const mine = allowed === true;
   if (!mine && !force) return false;
 
@@ -217,7 +219,7 @@ async function sendOnce(
   }
   if (!sent && mine) {
     const { error: releaseError } = await db.rpc("pro_release_autoreply", { p_whatsapp: to });
-    if (releaseError) fail("release");
+    if (releaseError) fail("release", releaseError);
   }
   return sent;
 }
@@ -238,7 +240,7 @@ async function applyOptOut(db: Db, message: InboundMessage, now: Date): Promise<
       p_whatsapp: message.from,
       p_now: now.toISOString(),
     });
-    if (error) fail("opt-out");
+    if (error) fail("opt-out", error);
     newlyOptedOut += typeof data === "number" ? data : 0;
   }
 
@@ -275,7 +277,7 @@ async function handleStatus(db: Db, status: StatusUpdate): Promise<void> {
     .update({ last_error: status.error ?? "Entrega fallida" })
     .eq("provider_message_id", status.providerMessageId)
     .eq("status", "sent");
-  if (error) fail("status");
+  if (error) fail("status", error);
 }
 
 async function handleInbound(
@@ -316,24 +318,72 @@ async function handleInbound(
   else counts.duplicates += 1;
 }
 
+export type WebhookOptions = {
+  // Falso con los mensajes apagados: la baja se aplica siempre, pero nunca se envía ninguna respuesta
+  // y se ignoran los estados y los demás textos.
+  repliesEnabled: boolean;
+};
+
 // Procesa cada mensaje y estado una sola vez. Lanza si la base impidió procesarlo (Meta reintenta).
 export async function handleWebhook(
   db: Db,
   sender: MessageSender | null,
   parsed: ParsedWebhook,
   now: Date,
+  options: WebhookOptions = { repliesEnabled: true },
 ): Promise<WebhookCounts> {
   const counts: WebhookCounts = { inbound: 0, duplicates: 0, optOuts: 0, replies: 0, statuses: 0 };
+  const replySender = options.repliesEnabled ? sender : null;
 
   for (const message of parsed.inbound) {
-    await handleInbound(db, sender, message, now, counts);
+    // Con las respuestas apagadas solo importan las bajas: un texto cualquiera no se registra ni se atiende.
+    if (!options.repliesEnabled && !isOptOutText(message.text)) continue;
+    await handleInbound(db, replySender, message, now, counts);
   }
 
+  if (!options.repliesEnabled) return counts;
+
   for (const status of parsed.statuses) {
+    // Solo los fallos de entrega importan (el resto no cambia nada y llenaría la tabla de eventos).
+    if (status.status !== "failed") continue;
     const eventId = `status:${status.providerMessageId}:${status.status}`;
     if (await recordThenAct(db, eventId, "status", () => handleStatus(db, status))) counts.statuses += 1;
     else counts.duplicates += 1;
   }
 
   return counts;
+}
+
+// Borra lo que ya no hace falta para evitar duplicados: eventos y turnos de respuesta de más de 30 días.
+export async function purgeOldWebhookData(db: Db, now: Date): Promise<void> {
+  const cutoff = new Date(now.getTime() - RETENTION_MS).toISOString();
+  const events = await db.from("webhook_events").delete().lt("received_at", cutoff);
+  if (events.error) fail("purga de eventos", events.error);
+  const replies = await db.from("inbound_autoreplies").delete().lt("last_reply_at", cutoff);
+  if (replies.error) fail("purga de respuestas", replies.error);
+}
+
+export type WebhookOutcome = { status: 200 } | { status: 500 };
+
+// Envuelve handleWebhook para la ruta: si la base todavía no tiene las tablas de mensajes (migraciones sin
+// aplicar) se registra una sola línea sin datos personales y se responde 200 para que Meta no reintente
+// para siempre; cualquier otro error de base responde 500 (Meta reintenta).
+export async function processWebhook(
+  db: Db,
+  sender: MessageSender | null,
+  parsed: ParsedWebhook,
+  now: Date,
+  options: WebhookOptions,
+): Promise<WebhookOutcome> {
+  try {
+    await handleWebhook(db, sender, parsed, now, options);
+    return { status: 200 };
+  } catch (error) {
+    if (isMissingSchemaError(error)) {
+      logServerError("POST /api/webhooks/whatsapp", new Error("faltan las tablas de mensajes: aplica las migraciones"));
+      return { status: 200 };
+    }
+    logServerError("POST /api/webhooks/whatsapp", error);
+    return { status: 500 };
+  }
 }
