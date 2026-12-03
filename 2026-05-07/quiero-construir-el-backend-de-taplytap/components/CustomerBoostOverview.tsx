@@ -54,15 +54,15 @@ export function CustomerBoostOverview({
   }
 
   return (
-    <Card className="taply-fade-up mt-8 overflow-hidden rounded-[1.75rem] border-brandBorder bg-[linear-gradient(135deg,#FFFFFF_0%,#EEF6FF_100%)] p-5 shadow-[0_22px_70px_rgba(0,109,255,0.10)] sm:p-6">
+    <Card className="taply-fade-up mt-8 overflow-hidden rounded-3xl border-brandBorder bg-[linear-gradient(135deg,#FFFFFF_0%,#EEF6FF_100%)] p-5 shadow-card sm:p-6">
       <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex gap-4">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand text-white shadow-[0_16px_34px_rgba(0,109,255,0.25)]">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand text-white shadow-brand">
             <Zap size={23} />
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-xl font-bold tracking-tight text-ink">TaplyTap Boost</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-ink">TaplyTap Boost</h2>
               <Badge variant="success" className="normal-case tracking-normal">
                 <CheckCircle2 size={13} />
                 Activo

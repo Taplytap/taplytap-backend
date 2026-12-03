@@ -84,17 +84,17 @@ export function PlateCarousel({
 
   if (localPlates.length === 0) {
     return (
-      <Card className="taply-fade-up mt-8 overflow-hidden rounded-[2rem] p-6 sm:p-8">
+      <Card className="taply-fade-up mt-8 overflow-hidden rounded-3xl p-6 sm:p-8">
         <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brandSoft text-brand">
           <Store size={22} />
         </div>
-        <h2 className="mt-5 text-2xl font-bold tracking-tight text-ink">Aún no encontramos placas.</h2>
+        <h2 className="mt-5 text-2xl font-semibold tracking-tight text-ink">Aún no encontramos placas.</h2>
         <p className="mt-3 max-w-xl text-sm leading-6 text-slateText">
           Verifica que la placa haya sido activada con el mismo email con el que iniciaste sesión.
         </p>
         <a
           href="https://taplytap.io"
-          className="mt-6 inline-flex min-h-11 items-center justify-center rounded-2xl bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-[0_14px_30px_rgba(0,109,255,0.22)] transition hover:bg-brandHover"
+          className="mt-6 inline-flex min-h-11 items-center justify-center rounded-2xl bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-brand transition hover:bg-brandHover"
         >
           Comprar una placa
         </a>
@@ -106,7 +106,7 @@ export function PlateCarousel({
     <section className="taply-fade-up mt-8">
       <div className="mb-4 flex items-end justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight text-ink">Tus placas</h2>
+          <h2 className="text-2xl font-semibold tracking-tight text-ink">Tus placas</h2>
           <p className="mt-1 text-sm text-slateText">
             {currentIndex + 1} de {localPlates.length}
           </p>
@@ -134,7 +134,7 @@ export function PlateCarousel({
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-[2rem]">
+      <div className="overflow-hidden rounded-3xl">
         <motion.div
           className="flex"
           animate={{ x: `-${currentIndex * 100}%` }}
@@ -216,7 +216,7 @@ function PlateCard({
   onBoostChange: (boostEnabled: boolean) => void;
 }) {
   return (
-    <Card className="overflow-hidden rounded-[2rem] border-white bg-white/95 shadow-[0_28px_90px_rgba(15,23,42,0.10)]">
+    <Card className="overflow-hidden rounded-3xl border-white bg-white/95 shadow-card">
       <div className="relative overflow-hidden bg-[linear-gradient(145deg,#6DA7FF_0%,#EAF3FF_52%,#FFFFFF_100%)] px-6 pb-8 pt-6 text-center">
         <Badge className="absolute left-5 top-5 border-white bg-white/85 normal-case tracking-normal text-brand">
           {index + 1} de {total}
@@ -224,7 +224,7 @@ function PlateCard({
         <div className="mx-auto mt-10 flex h-24 w-24 items-center justify-center rounded-full border-4 border-white/90 bg-white/20 text-brand shadow-inner">
           <Store size={38} />
         </div>
-        <h3 className="mt-5 text-3xl font-bold tracking-tight text-ink">
+        <h3 className="mt-5 text-3xl font-semibold tracking-tight text-ink">
           {plate.businessName}
         </h3>
         <div className="mt-2 flex items-center justify-center gap-2">
@@ -255,7 +255,7 @@ function PlateCard({
             href={plate.destinationUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:-translate-y-0.5 hover:border-brandBorder hover:bg-brandSoft"
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:border-brandBorder hover:bg-brandSoft"
           >
             <ExternalLink size={16} />
             Link de reseña
@@ -263,7 +263,7 @@ function PlateCard({
         ) : null}
         <Link
           href={`/user/${plate.code}`}
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:-translate-y-0.5 hover:border-brandBorder hover:bg-brandSoft"
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:border-brandBorder hover:bg-brandSoft"
         >
           <Link2 size={16} />
           Probar placa

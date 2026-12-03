@@ -84,7 +84,7 @@ export function ActivatePlateForm({ code }: ActivatePlateFormProps) {
   if (isSuccess) {
     return (
       <>
-        <section className="relative mt-8 overflow-hidden rounded-2xl border border-line bg-white p-6 shadow-[0_24px_70px_rgba(15,23,42,0.08)] animate-in fade-in slide-in-from-bottom-3 duration-700 sm:p-8">
+        <section className="relative mt-8 overflow-hidden rounded-2xl border border-line bg-white p-6 shadow-card animate-in fade-in slide-in-from-bottom-3 duration-700 sm:p-8">
           <div className="pointer-events-none absolute inset-0 overflow-hidden">
             <span className="absolute right-8 top-8 h-2 w-2 animate-ping rounded-full bg-brand/50" />
             <span className="absolute left-10 top-24 h-1.5 w-1.5 animate-pulse rounded-full bg-success/60" />
@@ -192,7 +192,7 @@ export function ActivatePlateForm({ code }: ActivatePlateFormProps) {
 
   return (
     <>
-      <form onSubmit={onSubmit} className="mt-8 rounded-2xl border border-line bg-white p-5 shadow-[0_24px_70px_rgba(15,23,42,0.08)] sm:p-8">
+      <form onSubmit={onSubmit} className="mt-8 rounded-2xl border border-line bg-white p-5 shadow-card sm:p-8">
         <div className="grid gap-5">
           <Field
             label="Nombre del negocio"
@@ -247,7 +247,7 @@ export function ActivatePlateForm({ code }: ActivatePlateFormProps) {
         <button
           type="submit"
           disabled={isPending}
-          className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3.5 text-base font-semibold text-white shadow-[0_14px_30px_rgba(0,109,255,0.24)] transition hover:bg-brandHover disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
+          className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3.5 text-base font-semibold text-white shadow-brand transition hover:bg-brandHover disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
         >
           {isPending ? <Loader2 size={16} className="animate-spin" /> : null}
           {isPending ? "Activando..." : "Activar mi placa"}

@@ -118,7 +118,7 @@ export function ActivateAnotherPlate() {
       <Button
         type="button"
         onClick={() => setIsOpen(true)}
-        className="taply-breathe mt-7 min-h-14 w-full rounded-2xl bg-brand text-base font-bold text-white shadow-[0_18px_44px_rgba(0,109,255,0.24)] hover:bg-brandHover sm:w-auto sm:min-w-80"
+        className="taply-breathe mt-7 min-h-14 w-full rounded-2xl bg-brand text-base font-bold text-white shadow-brand hover:bg-brandHover sm:w-auto sm:min-w-80"
       >
         <Plus size={18} />
         ACTIVAR OTRA PLACA
@@ -126,13 +126,13 @@ export function ActivateAnotherPlate() {
 
       {isOpen ? (
         <div className="fixed inset-0 z-50 flex items-end bg-ink/40 px-4 py-5 backdrop-blur-sm sm:items-center sm:justify-center">
-          <div className="w-full rounded-[2rem] border border-line bg-white p-5 shadow-[0_24px_90px_rgba(15,23,42,0.22)] animate-in fade-in slide-in-from-bottom-3 duration-300 sm:max-w-md sm:p-6">
+          <div className="w-full rounded-3xl border border-line bg-white p-5 shadow-overlay animate-in fade-in slide-in-from-bottom-3 duration-300 sm:max-w-md sm:p-6">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brandSoft text-brand">
                   <QrCode size={24} />
                 </div>
-                <h2 className="mt-4 text-2xl font-bold tracking-tight text-ink">Activa tu nueva placa</h2>
+                <h2 className="mt-4 text-2xl font-semibold tracking-tight text-ink">Activa tu nueva placa</h2>
                 <p className="mt-2 text-sm leading-6 text-slateText">
                   Escanea el QR de la nueva placa que quieres agregar a tu cuenta.
                 </p>

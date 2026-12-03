@@ -84,12 +84,12 @@ export default async function AdminProfilePage({ searchParams }: AdminProfilePag
           Volver al dashboard
         </Link>
 
-        <div className="mt-8 rounded-3xl border border-line bg-white p-6 shadow-[0_18px_60px_rgba(15,23,42,0.06)] sm:p-8">
+        <div className="mt-8 rounded-3xl border border-line bg-white p-6 shadow-card sm:p-8">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brandSoft text-brand">
             <Link2 size={22} />
           </div>
           <p className="mt-5 text-sm font-semibold uppercase tracking-wide text-brand">TaplyTap Admin</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">Placas Perfil</h1>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink">Placas Perfil</h1>
           <p className="mt-3 max-w-2xl text-sm leading-6 text-slateText">
             Genera placas únicas para perfiles multi-link. Estos registros viven en tablas separadas y no
             modifican las placas de Google, Instagram o Facebook.
@@ -113,7 +113,7 @@ export default async function AdminProfilePage({ searchParams }: AdminProfilePag
 
         <section className="mt-8">
           <div>
-            <h2 className="text-2xl font-bold tracking-tight text-ink">Placas Perfil</h2>
+            <h2 className="text-2xl font-semibold tracking-tight text-ink">Placas Perfil</h2>
             <p className="mt-1 text-sm text-slateText">Registro real guardado en Supabase.</p>
           </div>
 

@@ -42,7 +42,7 @@ export default async function SupportPlatePage({ params }: PageProps) {
     <main className="min-h-screen bg-[#F8FAFC] px-4 pb-20 pt-6 sm:px-6 sm:py-10">
       <div className="mx-auto max-w-2xl">
         <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">TaplyTap Operaciones</p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">Editar placa</h1>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink">Editar placa</h1>
         <p className="mt-2 text-sm leading-6 text-slateText">
           Los cambios afectan esta placa existente. El código, QR y NFC permanecen intactos.
         </p>

@@ -13,13 +13,29 @@ const config: Config = {
         brandHover: "#005BE0",
         brandSoft: "#EEF6FF",
         brandBorder: "#B8D7FF",
-        ink: "#0F172A",
-        slateText: "#64748B",
-        line: "#E2E8F0",
+        ink: "#0B1220",
+        slateText: "#5B6779",
+        line: "#E6EAF0",
         success: "#10B981",
         error: "#EF4444",
         mint: "#006DFF",
-        coral: "#EF4444"
+        coral: "#EF4444",
+        proLima: "#D2FF3A",
+        proTinta: "#0A0A0A"
+      },
+      fontFamily: {
+        sans: ["Geist", "ui-sans-serif", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
+        proDisplay: ["Cal Sans", "Geist", "system-ui", "sans-serif"]
+      },
+      boxShadow: {
+        card: "0 1px 2px rgba(11,18,32,0.04), 0 8px 24px -12px rgba(11,18,32,0.10)",
+        lift: "0 2px 4px rgba(11,18,32,0.04), 0 18px 40px -18px rgba(11,18,32,0.18)",
+        overlay: "0 24px 64px -16px rgba(11,18,32,0.32)",
+        brand: "0 1px 2px rgba(0,60,160,0.20), 0 8px 20px -8px rgba(0,109,255,0.45)"
+      },
+      transitionTimingFunction: {
+        suave: "cubic-bezier(0.32, 0.72, 0, 1)",
+        rebote: "cubic-bezier(0.34, 1.56, 0.64, 1)"
       }
     }
   },

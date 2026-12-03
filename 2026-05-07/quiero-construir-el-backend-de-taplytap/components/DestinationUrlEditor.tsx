@@ -76,7 +76,7 @@ export function DestinationUrlEditor({
 
       {isEditing ? (
         <div className="fixed inset-0 z-50 flex items-end bg-ink/35 px-4 py-5 sm:items-center sm:justify-center">
-          <div className="w-full rounded-2xl border border-line bg-white p-5 shadow-[0_24px_80px_rgba(15,23,42,0.18)] sm:max-w-md">
+          <div className="w-full rounded-2xl border border-line bg-white p-5 shadow-overlay sm:max-w-md">
             <div>
               <p className="text-sm font-semibold text-ink">Cambiar Place ID</p>
               <p className="mt-1 text-sm leading-6 text-slateText">

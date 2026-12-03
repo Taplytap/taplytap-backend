@@ -58,7 +58,7 @@ export function BoostModule({
   }
 
   return (
-    <Card className="taply-fade-up mt-5 overflow-hidden border-brandBorder bg-[linear-gradient(135deg,#FFFFFF_0%,#EEF6FF_100%)] shadow-[0_22px_70px_rgba(0,109,255,0.10)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_28px_80px_rgba(0,109,255,0.14)]">
+    <Card className="taply-fade-up mt-5 overflow-hidden border-brandBorder bg-[linear-gradient(135deg,#FFFFFF_0%,#EEF6FF_100%)] shadow-card transition duration-300 hover:shadow-lift">
       <div className="p-5">
         <div className="flex items-center justify-between gap-4">
           <div>
@@ -94,7 +94,7 @@ export function BoostModule({
             disabled={isPending}
             onClick={() => updateBoost(!enabled)}
             className={`relative h-9 w-16 shrink-0 rounded-full transition duration-300 focus:outline-none focus:ring-4 focus:ring-brand/15 disabled:cursor-wait disabled:opacity-70 ${
-              enabled ? "bg-brand shadow-[0_12px_28px_rgba(0,109,255,0.28)]" : "bg-slate-300"
+              enabled ? "bg-brand shadow-brand" : "bg-slate-300"
             }`}
           >
             <span

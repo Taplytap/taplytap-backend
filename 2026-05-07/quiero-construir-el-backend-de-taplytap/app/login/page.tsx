@@ -106,14 +106,17 @@ function renderLoginPage({
   const errorMessage = getLoginErrorMessage(searchParams?.error, searchParams?.message);
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top,#EEF6FF_0%,#F8FAFC_42%,#FFFFFF_100%)] px-5 py-8 sm:px-6">
+    <main className="min-h-screen taply-canvas px-5 py-8 sm:px-6">
       <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-md flex-col justify-center">
-        <Card className="taply-fade-up rounded-[2.25rem] border-white/80 bg-white/90 p-6 shadow-[0_34px_100px_rgba(15,23,42,0.10)] backdrop-blur sm:p-8">
-          <p className="text-center text-base font-bold tracking-tight text-brand">TaplyTap</p>
-          <h1 className="mt-8 text-center text-4xl font-bold tracking-tight text-ink sm:text-5xl">
-            Administra tus placas TaplyTap
+        <p className="taply-fade-up flex items-center justify-center gap-2 text-base font-semibold tracking-tight text-ink">
+          <span className="h-2.5 w-2.5 rounded-full bg-brand" />
+          TaplyTap
+        </p>
+        <Card className="taply-fade-up mt-6 p-6 sm:p-8">
+          <h1 className="text-center text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
+            Entra a tu panel
           </h1>
-          <p className="mx-auto mt-4 max-w-sm text-center text-base leading-7 text-slateText">
+          <p className="mx-auto mt-2 max-w-sm text-center text-sm leading-6 text-slateText">
             Activa, edita y mejora tus placas desde un solo lugar.
           </p>
 
@@ -123,7 +126,7 @@ function renderLoginPage({
             </Alert>
           ) : null}
 
-          <div className="mt-10">
+          <div className="mt-7">
             {searchParams?.sent ? (
               <Alert variant="success">
                 Revisa tu correo para continuar.
@@ -150,7 +153,7 @@ function renderLoginPage({
                 </Label>
                 <FormSubmitButton
                   pendingText="Entrando..."
-                  className="min-h-12 rounded-2xl bg-brand px-4 py-3.5 text-base font-semibold text-white shadow-[0_16px_36px_rgba(0,109,255,0.26)] transition hover:-translate-y-0.5 hover:bg-brandHover hover:shadow-[0_22px_44px_rgba(0,109,255,0.30)] disabled:cursor-wait disabled:translate-y-0 disabled:bg-brand/70"
+                  className="mt-1 min-h-12 px-4 text-base disabled:cursor-wait"
                 >
                   <LockKeyhole size={18} />
                   Entrar
@@ -159,7 +162,7 @@ function renderLoginPage({
             )}
           </div>
 
-          <section className="mt-6 rounded-[1.5rem] border border-line bg-slate-50/70 p-4">
+          <section className="mt-6 border-t border-line pt-5 text-center">
             {searchParams?.reset === "sent" ? (
               <div className="grid gap-2 text-sm leading-6">
                 <p className="font-medium text-emerald-700">
@@ -169,10 +172,10 @@ function renderLoginPage({
               </div>
             ) : (
               <details className="group">
-                <summary className="cursor-pointer list-none text-sm font-semibold text-brand transition hover:text-brandHover">
+                <summary className="cursor-pointer list-none text-sm font-medium text-slateText transition-colors duration-200 hover:text-brand [&::-webkit-details-marker]:hidden">
                   ¿Olvidaste tu contraseña?
                 </summary>
-                <form action={sendPasswordRecovery} className="mt-4 grid gap-3">
+                <form action={sendPasswordRecovery} className="taply-fade-up mt-4 grid gap-3 text-left">
                   <Label>
                     Correo electrónico
                     <Input
@@ -184,7 +187,7 @@ function renderLoginPage({
                   </Label>
                   <FormSubmitButton
                     pendingText="Enviando..."
-                    className="min-h-11 rounded-2xl border border-brandBorder bg-white px-4 py-3 text-sm font-semibold text-brand transition hover:border-brand hover:bg-brandSoft disabled:cursor-wait disabled:opacity-70"
+                    className="min-h-11 border border-line bg-white px-4 text-sm text-ink shadow-none hover:border-brandBorder hover:bg-brandSoft disabled:cursor-wait"
                   >
                     Enviar enlace de recuperación
                   </FormSubmitButton>

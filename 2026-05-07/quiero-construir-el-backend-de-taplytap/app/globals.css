@@ -2,48 +2,97 @@
 @tailwind components;
 @tailwind utilities;
 
-@keyframes taply-breathe {
-  0%,
-  100% {
-    transform: scale(1);
-    box-shadow: 0 18px 44px rgba(0, 109, 255, 0.24);
-  }
-
-  50% {
-    transform: scale(1.018);
-    box-shadow: 0 22px 54px rgba(0, 109, 255, 0.32);
-  }
-}
-
-.taply-breathe {
-  animation: taply-breathe 3.4s ease-in-out infinite;
-}
-
 :root {
   color-scheme: light;
+  --taply-suave: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 body {
-  background: #f8fafc;
-  color: #0f172a;
+  background: #f7f9fc;
+  color: #0b1220;
+  font-feature-settings: "ss01", "cv11";
 }
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 
+h1,
+h2,
+h3 {
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+::selection {
+  background: rgba(0, 109, 255, 0.16);
+}
+
+/* Fondo de las pantallas de la app: un solo lienzo, sin degradados distintos por página. */
+.taply-canvas {
+  background:
+    radial-gradient(60rem 28rem at 50% -12rem, rgba(0, 109, 255, 0.07), transparent 70%),
+    #f7f9fc;
+}
+
+/* Aparición: sube poco y enfoca. Los hermanos entran escalonados. */
 @keyframes taply-fade-up {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(12px);
+    filter: blur(4px);
   }
 
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
+    filter: none;
   }
+}
+
+.taply-fade-up {
+  animation: taply-fade-up 640ms var(--taply-suave) both;
+}
+
+.taply-fade-up:nth-child(2) { animation-delay: 60ms; }
+.taply-fade-up:nth-child(3) { animation-delay: 120ms; }
+.taply-fade-up:nth-child(4) { animation-delay: 180ms; }
+.taply-fade-up:nth-child(5) { animation-delay: 240ms; }
+.taply-fade-up:nth-child(n + 6) { animation-delay: 300ms; }
+
+.taply-stagger > * {
+  animation: taply-fade-up 640ms var(--taply-suave) both;
+}
+
+.taply-stagger > *:nth-child(2) { animation-delay: 70ms; }
+.taply-stagger > *:nth-child(3) { animation-delay: 140ms; }
+.taply-stagger > *:nth-child(4) { animation-delay: 210ms; }
+.taply-stagger > *:nth-child(5) { animation-delay: 280ms; }
+.taply-stagger > *:nth-child(n + 6) { animation-delay: 350ms; }
+
+/* Se conserva el nombre: antes "respiraba" sin parar; ahora solo un halo suave. */
+@keyframes taply-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(0, 109, 255, 0.28);
+  }
+
+  50% {
+    box-shadow: 0 0 0 10px rgba(0, 109, 255, 0);
+  }
+}
+
+.taply-breathe {
+  animation: taply-breathe 2.8s ease-in-out infinite;
 }
 
 @keyframes taply-shimmer {
@@ -52,20 +101,109 @@ select {
   }
 }
 
-.taply-fade-up {
-  animation: taply-fade-up 520ms ease-out both;
-}
-
 .taply-shimmer {
   overflow: hidden;
   position: relative;
 }
 
 .taply-shimmer::after {
-  animation: taply-shimmer 1.8s ease-in-out infinite;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
+  animation: taply-shimmer 1.6s ease-in-out infinite;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.7), transparent);
   content: "";
   inset: 0;
   position: absolute;
   transform: translateX(-100%);
+}
+
+/* ---------- Botón de TaplyTap Pro (identidad Lima dentro de la app azul) ---------- */
+@property --pro-giro {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes pro-giro {
+  to {
+    --pro-giro: 360deg;
+  }
+}
+
+@keyframes pro-barrido {
+  0%,
+  55% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+
+  100% {
+    transform: translateX(260%) skewX(-18deg);
+  }
+}
+
+@keyframes pro-pulso {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(210, 255, 58, 0.55);
+  }
+
+  60% {
+    box-shadow: 0 0 0 7px rgba(210, 255, 58, 0);
+  }
+}
+
+@keyframes pro-burbuja {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+
+  5%,
+  28% {
+    opacity: 1;
+    transform: none;
+  }
+
+  33%,
+  100% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
+.pro-cta {
+  background:
+    linear-gradient(#0a0a0a, #0a0a0a) padding-box,
+    conic-gradient(
+        from var(--pro-giro),
+        rgba(210, 255, 58, 0) 0deg,
+        rgba(210, 255, 58, 0.95) 60deg,
+        rgba(0, 109, 255, 0.9) 120deg,
+        rgba(210, 255, 58, 0) 200deg,
+        rgba(210, 255, 58, 0) 360deg
+      )
+      border-box;
+  border: 1.5px solid transparent;
+  animation: pro-giro 5s linear infinite;
+}
+
+.pro-cta-barrido {
+  animation: pro-barrido 4.5s var(--taply-suave) infinite;
+}
+
+.pro-cta-punto {
+  animation: pro-pulso 2.2s ease-out infinite;
+}
+
+.pro-cta-burbuja {
+  animation: pro-burbuja 9s var(--taply-suave) infinite both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

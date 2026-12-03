@@ -58,7 +58,7 @@ export default async function SupportPage({ searchParams }: SupportPageProps) {
         <header className="flex items-start justify-between gap-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">TaplyTap Operaciones</p>
-            <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">Buscar una placa</h1>
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink">Buscar una placa</h1>
             <p className="mt-2 text-sm text-slateText">
               Google, Instagram, Facebook y perfiles desde un solo buscador.
             </p>

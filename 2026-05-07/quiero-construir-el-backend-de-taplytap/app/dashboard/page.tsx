@@ -5,6 +5,7 @@ import { CustomerBoostOverview } from "@/components/CustomerBoostOverview";
 import { FacebookPlateSection, type FacebookPlateItem } from "@/components/FacebookPlateSection";
 import { InstagramPlateSection, type InstagramPlateItem } from "@/components/InstagramPlateSection";
 import { PlateCarousel, type PlateCarouselItem } from "@/components/PlateCarousel";
+import { ProCta } from "@/components/ProCta";
 import { ProfilePlateSection, type ProfilePlateItem } from "@/components/ProfilePlateSection";
 import { SupportWhatsAppBubble } from "@/components/SupportWhatsAppBubble";
 import { Card } from "@/components/ui/card";
@@ -287,17 +288,23 @@ async function renderDashboardPage({ searchParams }: PageProps) {
     profilePlateItems.length > 0;
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,#EEF6FF_0%,#F8FAFC_34%,#FFFFFF_100%)] px-5 py-8 sm:px-6 lg:px-8">
+    <main className="min-h-screen taply-canvas px-5 py-8 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-3xl">
-        <p className="text-base font-bold tracking-tight text-brand">TaplyTap</p>
-        <div className="taply-fade-up mt-8">
-          <h1 className="text-4xl font-bold leading-tight tracking-tight text-ink sm:text-5xl">
-            ¡Bienvenido, <span className="text-brand">{businessName}</span>!
+        <p className="flex items-center gap-2 text-base font-semibold tracking-tight text-ink">
+          <span className="h-2.5 w-2.5 rounded-full bg-brand" />
+          TaplyTap
+        </p>
+        <div className="taply-fade-up mt-10">
+          <p className="text-sm font-medium text-slateText">Tu panel</p>
+          <h1 className="mt-1 text-3xl font-semibold leading-tight tracking-tight text-ink sm:text-4xl">
+            Hola, <span className="text-brand">{businessName}</span>
           </h1>
-          <p className="mt-4 max-w-xl text-lg leading-8 text-slateText">
+          <p className="mt-3 max-w-xl text-base leading-7 text-slateText">
             Administra tus placas de Google, Instagram, Facebook y Perfil desde un solo lugar.
           </p>
         </div>
+
+        <ProCta />
 
         {hasActiveBoostLicense ? (
           <CustomerBoostOverview
@@ -326,7 +333,7 @@ async function renderDashboardPage({ searchParams }: PageProps) {
 
         <a
           href="https://taplytap.io"
-          className="taply-fade-up mt-8 inline-flex min-h-14 w-full items-center justify-center rounded-2xl bg-brand px-5 py-3 text-center text-base font-semibold text-white shadow-[0_18px_44px_rgba(0,109,255,0.28)] transition hover:-translate-y-0.5 hover:bg-brandHover sm:w-auto sm:min-w-80"
+          className="taply-fade-up mt-8 inline-flex min-h-14 w-full items-center justify-center rounded-2xl bg-brand px-5 py-3 text-center text-base font-semibold text-white shadow-brand transition hover:bg-brandHover sm:w-auto sm:min-w-80"
         >
           Comprar otra placa
         </a>
@@ -338,14 +345,14 @@ async function renderDashboardPage({ searchParams }: PageProps) {
 
 function EmptyPlatesCard() {
   return (
-    <Card className="taply-fade-up mt-8 overflow-hidden rounded-[2rem] p-6 sm:p-8">
-      <h2 className="text-2xl font-bold tracking-tight text-ink">Aún no encontramos placas.</h2>
+    <Card className="taply-fade-up mt-8 overflow-hidden rounded-3xl p-6 sm:p-8">
+      <h2 className="text-2xl font-semibold tracking-tight text-ink">Aún no encontramos placas.</h2>
       <p className="mt-3 max-w-xl text-sm leading-6 text-slateText">
         Verifica que la placa haya sido activada con el mismo email con el que iniciaste sesión.
       </p>
       <a
         href="https://taplytap.io"
-        className="mt-6 inline-flex min-h-11 items-center justify-center rounded-2xl bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-[0_14px_30px_rgba(0,109,255,0.22)] transition hover:bg-brandHover"
+        className="mt-6 inline-flex min-h-11 items-center justify-center rounded-2xl bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-brand transition hover:bg-brandHover"
       >
         Comprar una placa
       </a>

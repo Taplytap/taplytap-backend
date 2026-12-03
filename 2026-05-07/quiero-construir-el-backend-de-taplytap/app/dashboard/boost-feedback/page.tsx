@@ -30,7 +30,7 @@ export default async function BoostFeedbackPage() {
 
     return (
       <FeedbackShell>
-        <Card className="mt-8 rounded-[2rem] border-red-100 bg-red-50 p-6 text-red-700">
+        <Card className="mt-8 rounded-3xl border-red-100 bg-red-50 p-6 text-red-700">
           <h2 className="text-lg font-bold">No pudimos cargar tus comentarios.</h2>
           <p className="mt-2 text-sm leading-6">
             Intenta de nuevo en unos segundos.
@@ -96,7 +96,7 @@ async function renderBoostFeedbackPage() {
   return (
     <FeedbackShell>
       {feedback.length === 0 ? (
-        <Card className="mt-8 rounded-[2rem] border-dashed border-brandBorder bg-brandSoft/60 p-8 text-center">
+        <Card className="mt-8 rounded-3xl border-dashed border-brandBorder bg-brandSoft/60 p-8 text-center">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-brand">
             <MessageSquareText size={25} />
           </div>
@@ -108,7 +108,7 @@ async function renderBoostFeedbackPage() {
       ) : (
         <section className="mt-8 grid gap-4">
           {feedback.map((item) => (
-            <Card key={item.id} className="rounded-[1.5rem] p-5">
+            <Card key={item.id} className="rounded-2xl p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-base font-bold text-ink">
@@ -136,17 +136,17 @@ async function renderBoostFeedbackPage() {
 
 function FeedbackShell({ children }: { children: React.ReactNode }) {
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,#EEF6FF_0%,#F8FAFC_34%,#FFFFFF_100%)] px-5 py-8 sm:px-6 lg:px-8">
+    <main className="min-h-screen taply-canvas px-5 py-8 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-3xl">
         <Link
           href="/dashboard"
-          className="mb-8 inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:-translate-y-0.5 hover:border-brandBorder hover:bg-brandSoft"
+          className="mb-8 inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:border-brandBorder hover:bg-brandSoft"
         >
           <ArrowLeft size={17} />
           Regresar al dashboard
         </Link>
-        <p className="text-base font-bold tracking-tight text-brand">TaplyTap Boost</p>
-        <h1 className="mt-4 text-4xl font-bold tracking-tight text-ink sm:text-5xl">
+        <p className="text-base font-semibold tracking-tight text-brand">TaplyTap Boost</p>
+        <h1 className="mt-4 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
           Comentarios privados
         </h1>
         <p className="mt-4 max-w-2xl text-lg leading-8 text-slateText">

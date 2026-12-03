@@ -48,7 +48,7 @@ export default async function AdminInstagramPlateEditPage({ params }: PageProps)
         </Link>
         <div className="mt-8">
           <p className="text-sm font-semibold uppercase tracking-wide text-brand">TaplyTap Admin</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">Editar placa Instagram</h1>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink">Editar placa Instagram</h1>
           <p className="mt-2 text-sm leading-6 text-slateText">
             Solo puedes cambiar propietario, enlace de Instagram y estado. El código y la URL pública no se modifican.
           </p>

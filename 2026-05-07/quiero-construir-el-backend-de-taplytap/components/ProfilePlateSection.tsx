@@ -56,7 +56,7 @@ export function ProfilePlateSection({ plates }: ProfilePlateSectionProps) {
   return (
     <section className="taply-fade-up mt-10">
       <div className="mb-4">
-        <h2 className="text-2xl font-bold tracking-tight text-ink">Placas Perfil</h2>
+        <h2 className="text-2xl font-semibold tracking-tight text-ink">Placas Perfil</h2>
         <p className="mt-1 text-sm text-slateText">
           Administra tu página multi-link para redes, WhatsApp y reseñas.
         </p>
@@ -79,7 +79,7 @@ function ProfilePlateCard({ plate }: { plate: ProfilePlateItem }) {
   const visibleLinks = links.filter((link) => link.enabled);
 
   return (
-    <Card className="overflow-hidden rounded-[2rem] border-white bg-white/95 p-5 shadow-[0_20px_70px_rgba(15,23,42,0.08)]">
+    <Card className="overflow-hidden rounded-3xl border-white bg-white/95 p-5 shadow-card">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brandSoft text-brand">
@@ -93,7 +93,7 @@ function ProfilePlateCard({ plate }: { plate: ProfilePlateItem }) {
               <Link2 size={22} />
             )}
           </div>
-          <h3 className="mt-4 text-xl font-bold tracking-tight text-ink">{businessName}</h3>
+          <h3 className="mt-4 text-xl font-semibold tracking-tight text-ink">{businessName}</h3>
           <p className="mt-1 font-mono text-xs font-semibold text-slateText">{plate.code}</p>
         </div>
         <Badge className={cn("normal-case tracking-normal", getStatusBadgeClass(plate.status))}>
@@ -115,7 +115,7 @@ function ProfilePlateCard({ plate }: { plate: ProfilePlateItem }) {
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
         <a
           href={`/p/${plate.code}`}
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:-translate-y-0.5 hover:border-brandBorder hover:bg-brandSoft"
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:border-brandBorder hover:bg-brandSoft"
         >
           <ExternalLink size={16} />
           Ver perfil
@@ -263,7 +263,7 @@ function ProfileEditor({
       <button
         type="button"
         onClick={startEditing}
-        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:-translate-y-0.5 hover:border-brandBorder hover:bg-brandSoft"
+        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:border-brandBorder hover:bg-brandSoft"
       >
         <Pencil size={16} />
         Editar perfil
@@ -271,7 +271,7 @@ function ProfileEditor({
 
       {isEditing ? (
         <div className="fixed inset-0 z-50 flex items-end bg-ink/35 px-4 py-5 sm:items-center sm:justify-center">
-          <div className="max-h-[92vh] w-full overflow-y-auto rounded-2xl border border-line bg-white p-5 shadow-[0_24px_80px_rgba(15,23,42,0.18)] sm:max-w-2xl">
+          <div className="max-h-[92vh] w-full overflow-y-auto rounded-2xl border border-line bg-white p-5 shadow-overlay sm:max-w-2xl">
             <div>
               <p className="text-sm font-semibold text-ink">Editar perfil</p>
               <p className="mt-1 text-sm leading-6 text-slateText">
