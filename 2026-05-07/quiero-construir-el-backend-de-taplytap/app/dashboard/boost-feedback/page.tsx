@@ -1,3 +1,4 @@
+import { Logo } from "@/components/Logo";
 import Link from "next/link";
 import type React from "react";
 import { redirect } from "next/navigation";
@@ -145,7 +146,7 @@ function FeedbackShell({ children }: { children: React.ReactNode }) {
           <ArrowLeft size={17} />
           Regresar al dashboard
         </Link>
-        <p className="text-base font-semibold tracking-tight text-brand">TaplyTap Boost</p>
+        <Logo suffix="Boost" />
         <h1 className="mt-4 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
           Comentarios privados
         </h1>

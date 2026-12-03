@@ -1,3 +1,4 @@
+import { Logo } from "@/components/Logo";
 import { redirect } from "next/navigation";
 import { LockKeyhole } from "lucide-react";
 import { FormSubmitButton } from "@/components/FormSubmitButton";
@@ -108,10 +109,7 @@ function renderLoginPage({
   return (
     <main className="min-h-screen taply-canvas px-5 py-8 sm:px-6">
       <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-md flex-col justify-center">
-        <p className="taply-fade-up flex items-center justify-center gap-2 text-base font-semibold tracking-tight text-ink">
-          <span className="h-2.5 w-2.5 rounded-full bg-brand" />
-          TaplyTap
-        </p>
+        <Logo className="taply-fade-up text-center" />
         <Card className="taply-fade-up mt-6 p-6 sm:p-8">
           <h1 className="text-center text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
             Entra a tu panel

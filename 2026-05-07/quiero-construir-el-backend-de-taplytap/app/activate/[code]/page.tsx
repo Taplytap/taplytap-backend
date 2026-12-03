@@ -1,3 +1,4 @@
+import { Logo } from "@/components/Logo";
 import { notFound } from "next/navigation";
 import { ActivatePlateForm } from "@/components/ActivatePlateForm";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -32,10 +33,7 @@ export default async function ActivatePage({ params }: PageProps) {
   return (
     <main className="taply-canvas min-h-screen px-5 py-8 sm:px-6">
       <div className="taply-stagger mx-auto flex min-h-[calc(100vh-4rem)] max-w-xl flex-col justify-center">
-        <p className="flex items-center gap-2 text-base font-semibold tracking-tight text-ink">
-          <span className="h-2.5 w-2.5 rounded-full bg-brand" />
-          TaplyTap
-        </p>
+        <Logo />
         <h1 className="mt-5 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
           Activa tu placa TaplyTap
         </h1>

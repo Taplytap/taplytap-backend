@@ -1,3 +1,4 @@
+import { Logo } from "@/components/Logo";
 import { redirect } from "next/navigation";
 import { ActivateAnotherPlate } from "@/components/ActivateAnotherPlate";
 import { BoostLockedCard } from "@/components/BoostLockedCard";
@@ -290,10 +291,7 @@ async function renderDashboardPage({ searchParams }: PageProps) {
   return (
     <main className="min-h-screen taply-canvas px-5 py-8 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-3xl">
-        <p className="flex items-center gap-2 text-base font-semibold tracking-tight text-ink">
-          <span className="h-2.5 w-2.5 rounded-full bg-brand" />
-          TaplyTap
-        </p>
+        <Logo />
         <div className="taply-fade-up mt-10">
           <p className="text-sm font-medium text-slateText">Tu panel</p>
           <h1 className="mt-1 text-3xl font-semibold leading-tight tracking-tight text-ink sm:text-4xl">

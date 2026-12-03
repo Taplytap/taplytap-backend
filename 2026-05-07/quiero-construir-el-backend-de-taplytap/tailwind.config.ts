@@ -25,6 +25,7 @@ const config: Config = {
       },
       fontFamily: {
         sans: ["Geist", "ui-sans-serif", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
+        logo: ["Poppins", "Geist", "system-ui", "sans-serif"],
         proDisplay: ["Cal Sans", "Geist", "system-ui", "sans-serif"]
       },
       boxShadow: {

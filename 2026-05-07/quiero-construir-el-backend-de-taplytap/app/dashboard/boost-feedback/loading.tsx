@@ -1,3 +1,4 @@
+import { Logo } from "@/components/Logo";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -13,7 +14,7 @@ export default function BoostFeedbackLoading() {
           <ArrowLeft size={17} />
           Regresar al dashboard
         </Link>
-        <p className="text-base font-semibold tracking-tight text-brand">TaplyTap Boost</p>
+        <Logo suffix="Boost" />
         <div className="mt-4 h-12 w-72 rounded-2xl bg-slate-100 taply-shimmer" />
         <div className="mt-4 h-6 w-full max-w-xl rounded-2xl bg-slate-100 taply-shimmer" />
         <section className="mt-8 grid gap-4">

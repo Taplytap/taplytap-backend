@@ -1,3 +1,4 @@
+import { Logo } from "@/components/Logo";
 import { notFound, redirect } from "next/navigation";
 import { QuickActivatePlateForm } from "@/components/QuickActivatePlateForm";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -68,7 +69,7 @@ export default async function QuickActivatePlatePage({ params }: PageProps) {
   return (
     <main className="min-h-screen taply-canvas px-5 py-8 sm:px-6">
       <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-xl flex-col justify-center">
-        <p className="text-sm font-semibold uppercase tracking-wide text-brand">TaplyTap</p>
+        <Logo />
         <p className="mt-4 w-fit rounded-full border border-brandBorder bg-brandSoft px-3 py-1 font-mono text-xs font-semibold uppercase tracking-wide text-brand">
           Código {code}
         </p>
@@ -92,7 +93,7 @@ function QuickActivationState({
   return (
     <main className="min-h-screen bg-[#F8FAFC] px-5 py-8 sm:px-6">
       <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-xl flex-col justify-center">
-        <p className="text-sm font-semibold uppercase tracking-wide text-brand">TaplyTap</p>
+        <Logo />
         <div className="mt-8 rounded-3xl border border-line bg-white p-6 shadow-card">
           <h1 className="text-3xl font-semibold tracking-tight text-ink">{title}</h1>
           <p className="mt-3 text-sm leading-6 text-slateText">{message}</p>
