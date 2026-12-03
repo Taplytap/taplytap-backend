@@ -1,6 +1,6 @@
 import { ArrowRight } from "lucide-react";
 
-const proUrl = process.env.NEXT_PUBLIC_PRO_URL ?? "https://pro.taplytap.io";
+const proUrl = process.env.NEXT_PUBLIC_PRO_URL ?? "/pro?origen=base";
 
 const mensajes = [
   "¡Feliz cumpleaños, Ana! Hoy tu postre va por nuestra cuenta 🎂",
@@ -12,8 +12,6 @@ export function ProCta() {
   return (
     <a
       href={proUrl}
-      target="_blank"
-      rel="noopener noreferrer"
       aria-label="Conocer TaplyTap Pro: recupera clientes por WhatsApp"
       className="pro-cta taply-fade-up group relative mt-6 block overflow-hidden rounded-3xl p-5 text-white shadow-lift transition-transform duration-300 ease-suave hover:scale-[1.01] active:scale-[0.99] focus:outline-none focus-visible:ring-4 focus-visible:ring-proLima/40 sm:p-6"
     >

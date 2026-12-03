@@ -5,3 +5,9 @@ node_modules
 dist
 coverage
 *.log
+
+.env.test.local
+supabase/.temp
+supabase/.branches
+.next-local
+.next-build

@@ -11,6 +11,7 @@ import { ProfilePlateSection, type ProfilePlateItem } from "@/components/Profile
 import { SupportWhatsAppBubble } from "@/components/SupportWhatsAppBubble";
 import { Card } from "@/components/ui/card";
 import { logServerError } from "@/lib/server-log";
+import { isProCaptureEnabled } from "@/lib/pro/flags";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { ProfileLink } from "@/lib/types";
@@ -313,6 +314,8 @@ async function renderDashboardPage({ searchParams }: PageProps) {
           <BoostLockedCard />
         )}
 
+        {isProCaptureEnabled() ? <ProEntryCard /> : null}
+
         {carouselPlates.length > 0 ? (
           <>
             <ActivateAnotherPlate />
@@ -338,6 +341,25 @@ async function renderDashboardPage({ searchParams }: PageProps) {
       </div>
       <SupportWhatsAppBubble />
     </main>
+  );
+}
+
+function ProEntryCard() {
+  return (
+    <Card className="taply-fade-up mt-5 overflow-hidden p-5">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h3 className="text-lg font-bold text-ink">TaplyTap Pro</h3>
+          <p className="mt-2 text-sm leading-6 text-slateText">Enciende tu placa y junta a tus clientes.</p>
+        </div>
+        <a
+          href="/dashboard/pro"
+          className="inline-flex min-h-11 items-center justify-center rounded-2xl bg-brand px-5 py-2.5 text-sm font-semibold text-white shadow-[0_14px_30px_rgba(0,109,255,0.22)] transition hover:bg-brandHover"
+        >
+          Abrir
+        </a>
+      </div>
+    </Card>
   );
 }
 

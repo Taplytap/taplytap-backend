@@ -8,7 +8,14 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "generate:qr": "tsx scripts/generate-qr-codes.ts"
+    "generate:qr": "tsx scripts/generate-qr-codes.ts",
+    "test": "tsx --test 'tests/pro/**/*.test.ts'",
+    "db:start": "bash scripts/db-local.sh start",
+    "db:reset": "bash scripts/db-local.sh reset",
+    "test:db": "tsx --env-file=.env.test.local --test --test-concurrency=1 'tests/db/**/*.db.test.ts'",
+    "test:http": "tsx --env-file=.env.test.local --test 'tests/http/**/*.http.test.ts'",
+    "dev:local": "bash scripts/dev-local.sh",
+    "seed:local": "tsx --env-file=.env.test.local scripts/seed-local.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.5.2",

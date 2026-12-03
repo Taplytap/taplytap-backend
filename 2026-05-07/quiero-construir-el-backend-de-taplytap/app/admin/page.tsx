@@ -125,6 +125,13 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
               Crear QR
             </Link>
             <Link
+              href={"/admin/pro" as never}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:bg-brandSoft"
+            >
+              <MessageCircle size={16} />
+              Planes Pro
+            </Link>
+            <Link
               href={"/admin/instagram" as never}
               className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:bg-brandSoft"
             >

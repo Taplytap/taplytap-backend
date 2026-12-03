@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TaplyTap · Direcciones visuales, ronda 3</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=Cal+Sans&family=Geist:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  :root { --ease: cubic-bezier(.32,.72,0,1); --spring: cubic-bezier(.34,1.56,.64,1); }
+  body { background: #E7E7E4; color: #111; font-family: Geist, system-ui, sans-serif; padding: 28px 20px 56px; }
+  .intro { max-width: 700px; margin: 0 auto 26px; }
+  .intro h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+  .intro p { margin-top: 6px; font-size: 14px; line-height: 1.5; color: #5d5d58; }
+  .row { display: flex; flex-wrap: wrap; gap: 36px 30px; justify-content: center; }
+  .col { flex: 0 0 316px; }
+  .tag { font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: #77776f; }
+  .name { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; margin: 2px 0 12px; }
+  .note { font-size: 13px; line-height: 1.5; color: #5d5d58; margin-top: 14px; min-height: 58px; }
+  .pick { margin-top: 10px; width: 100%; padding: 13px; border-radius: 999px; border: 1px solid rgba(0,0,0,.14); background: #fff; font: 600 14px Geist, sans-serif; color: #111; cursor: pointer; transition: transform .3s var(--ease), background .3s var(--ease), color .3s var(--ease); }
+  .pick:active { transform: scale(.98); }
+  .pick.selected { background: #111; color: #fff; border-color: #111; }
+  .pick.selected::after { content: " ✓"; }
+
+  /* ---------- phone ---------- */
+  .phone { width: 316px; height: 712px; border-radius: 46px; padding: 8px; background: #0b0b0c; box-shadow: 0 40px 70px -30px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.08); }
+  .screen { height: 100%; border-radius: 38px; overflow: hidden; background: var(--bg); color: var(--ink); font-family: var(--body); display: flex; flex-direction: column; padding: 14px 18px 18px; position: relative; }
+
+  .nav { align-self: center; display: flex; align-items: center; gap: 22px; padding: 7px 7px 7px 14px; border-radius: 999px; background: var(--nav); box-shadow: 0 0 0 1px var(--hair), 0 10px 24px -14px rgba(0,0,0,.35); }
+  .logo { font-family: var(--display); font-weight: var(--dw); font-size: 16px; letter-spacing: var(--dls); display: flex; align-items: center; gap: 7px; }
+  .logo i { width: 14px; height: 14px; border-radius: 5px; background: var(--ink); display: block; position: relative; }
+  .logo i::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--accent); }
+  .enter { font-size: 12px; font-weight: 500; padding: 6px 12px; border-radius: 999px; background: var(--shell); color: var(--ink); }
+
+  .eyebrow { margin-top: 22px; align-self: flex-start; font-size: 9.5px; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; padding: 5px 10px; border-radius: 999px; background: var(--shell); box-shadow: 0 0 0 1px var(--hair); color: var(--muted); }
+  h2 { margin-top: 12px; font-family: var(--display); font-weight: var(--dw); font-size: var(--hs); line-height: var(--hl); letter-spacing: var(--dls); text-wrap: balance; }
+  h2 em { font-style: var(--emstyle); color: var(--emcolor); background: var(--embg); padding: var(--empad); border-radius: 8px; }
+
+  /* stage: plate + message, overlapping */
+  .stage { position: relative; height: 178px; margin-top: 20px; }
+  .shell { position: absolute; padding: 5px; border-radius: 26px; background: var(--shell); box-shadow: 0 0 0 1px var(--hair), var(--shadow); transition: transform .8s var(--ease), box-shadow .8s var(--ease), opacity .6s var(--ease), filter .6s var(--ease); }
+  .core { border-radius: 21px; box-shadow: inset 0 1px 1px var(--hi); }
+  .p-shell { left: 0; top: 6px; width: 158px; transform: rotate(-6deg); }
+  .on .p-shell { box-shadow: 0 0 0 1px var(--hair), 0 0 54px 2px var(--glow), var(--shadow); }
+  .plate { height: 108px; background: var(--plate); color: var(--plateink); padding: 13px; display: flex; flex-direction: column; justify-content: space-between; }
+  .plate-top { display: flex; justify-content: space-between; align-items: center; font-family: var(--display); font-weight: var(--dw); font-size: 13px; letter-spacing: var(--dls); }
+  .led { width: 8px; height: 8px; border-radius: 50%; background: var(--off); transition: background .5s var(--ease), box-shadow .5s var(--ease); }
+  .on .led { background: var(--accent); box-shadow: 0 0 0 4px var(--glow); }
+  .plate-bot { display: flex; justify-content: space-between; align-items: flex-end; font-size: 10px; line-height: 1.25; opacity: .7; }
+  .plate svg { width: 26px; height: 26px; opacity: .9; }
+  .m-shell { right: 0; top: 54px; width: 204px; transform: rotate(2.5deg); }
+  .screen:not(.on) .m-shell { opacity: 0; transform: translateY(18px) rotate(2.5deg) scale(.96); filter: blur(6px); }
+  .msg { background: var(--card); color: var(--cardink); padding: 11px 12px 12px; }
+  .msg-h { display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 600; }
+  .msg-h span { width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: var(--onaccent); display: grid; place-items: center; font-size: 10px; font-weight: 700; }
+  .msg-h small { margin-left: auto; font-weight: 400; font-size: 10px; opacity: .55; }
+  .msg p { margin-top: 7px; font-size: 12px; line-height: 1.4; animation: rise .7s var(--ease); }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+
+  .switch { margin-top: 18px; display: flex; align-items: center; gap: 12px; }
+  .tgl { width: 74px; height: 42px; border-radius: 999px; background: var(--off); border: 0; padding: 0; position: relative; cursor: pointer; flex: none; transition: background .5s var(--ease), box-shadow .5s var(--ease), transform .2s var(--ease); }
+  .tgl:active { transform: scale(.96); }
+  .tgl::after { content: ""; position: absolute; top: 4px; left: 4px; width: 34px; height: 34px; border-radius: 50%; background: var(--knob); box-shadow: 0 2px 6px rgba(0,0,0,.28), inset 0 1px 1px rgba(255,255,255,.6); transition: transform .55s var(--spring); }
+  .on .tgl { background: var(--accent); box-shadow: 0 0 0 5px var(--glow); }
+  .on .tgl::after { transform: translateX(32px); }
+  .state { font-size: 12px; color: var(--muted); line-height: 1.3; }
+  .state b { display: block; color: var(--ink); font-weight: 600; font-size: 13px; }
+
+  .chips { margin: 16px -18px 0; padding: 0 18px; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; transition: opacity .5s var(--ease); }
+  .chips::-webkit-scrollbar { display: none; }
+  .screen:not(.on) .chips { opacity: .3; pointer-events: none; }
+  .chip { flex: none; font: 500 12px var(--body); padding: 8px 12px; border-radius: 999px; border: 0; background: var(--shell); box-shadow: 0 0 0 1px var(--hair); color: var(--ink); cursor: pointer; transition: background .4s var(--ease), color .4s var(--ease); }
+  .chip.sel { background: var(--chipbg); color: var(--chipink); }
+
+  .cta { margin-top: auto; display: flex; align-items: center; justify-content: space-between; padding: 6px 6px 6px 22px; border-radius: 999px; background: var(--btn); color: var(--btnink); font: 600 15px var(--body); cursor: pointer; transition: transform .3s var(--ease); }
+  .cta:active { transform: scale(.98); }
+  .cta span { width: 40px; height: 40px; border-radius: 50%; background: var(--btncircle); display: grid; place-items: center; font-size: 16px; transition: transform .5s var(--ease); }
+  .cta:hover span { transform: translate(2px,-1px) scale(1.05); }
+  .fine { margin-top: 9px; text-align: center; font-size: 11px; color: var(--muted); }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+  /* ---------- 1 · Lima: blanco, negro y lima (lo más fiel a Soro) ---------- */
+  .t-1 { --bg:#FFFFFF; --ink:#0A0A0A; --muted:#7B7B76; --hair:rgba(0,0,0,.07); --hi:rgba(255,255,255,.12); --accent:#D2FF3A; --onaccent:#0A0A0A; --glow:rgba(205,255,40,.6); --off:#E3E3DF; --knob:#fff;
+    --display:"Cal Sans",sans-serif; --dw:400; --dls:-0.01em; --hs:34px; --hl:1.04; --body:Geist,sans-serif;
+    --emstyle:normal; --emcolor:#0A0A0A; --embg:#D2FF3A; --empad:0 6px 2px;
+    --nav:rgba(255,255,255,.9); --shell:rgba(0,0,0,.045); --plate:#0A0A0A; --plateink:#fff; --card:#fff; --cardink:#0A0A0A; --shadow:0 26px 44px -26px rgba(0,0,0,.35);
+    --chipbg:#0A0A0A; --chipink:#fff; --btn:#0A0A0A; --btnink:#fff; --btncircle:rgba(255,255,255,.16); }
+  /* ---------- 2 · Ámbar: negro con luz cálida ---------- */
+  .t-2 { --bg:radial-gradient(120% 55% at 85% -5%, rgba(255,181,71,.2), transparent 62%), #070708; --ink:#F5F2EC; --muted:#8F8B84; --hair:rgba(255,255,255,.1); --hi:rgba(255,255,255,.12); --accent:#FFB547; --onaccent:#1A1206; --glow:rgba(255,181,71,.42); --off:#27272B; --knob:#F5F2EC;
+    --display:"Bricolage Grotesque",sans-serif; --dw:600; --dls:-0.045em; --hs:36px; --hl:1.0; --body:Geist,sans-serif;
+    --emstyle:normal; --emcolor:#FFB547; --embg:transparent; --empad:0;
+    --nav:rgba(255,255,255,.06); --shell:rgba(255,255,255,.055); --plate:#141417; --plateink:#F5F2EC; --card:#18181B; --cardink:#F5F2EC; --shadow:0 26px 44px -22px rgba(0,0,0,.8);
+    --chipbg:#F5F2EC; --chipink:#070708; --btn:#F5F2EC; --btnink:#070708; --btncircle:rgba(0,0,0,.09); }
+  /* ---------- 3 · Porcelana: gris plata, blanco flotante, verde profundo ---------- */
+  .t-3 { --bg:linear-gradient(180deg,#F3F4F5,#E6E8EA); --ink:#0F1211; --muted:#6B726F; --hair:rgba(15,18,17,.06); --hi:rgba(255,255,255,.9); --accent:#0C8A5B; --onaccent:#fff; --glow:rgba(12,138,91,.28); --off:#D2D6D8; --knob:#fff;
+    --display:"Plus Jakarta Sans",sans-serif; --dw:800; --dls:-0.05em; --hs:33px; --hl:1.03; --body:Geist,sans-serif;
+    --emstyle:normal; --emcolor:#0C8A5B; --embg:transparent; --empad:0;
+    --nav:rgba(255,255,255,.75); --shell:rgba(255,255,255,.65); --plate:#FFFFFF; --plateink:#0F1211; --card:#fff; --cardink:#0F1211; --shadow:0 34px 60px -30px rgba(15,18,17,.38);
+    --chipbg:#0F1211; --chipink:#fff; --btn:#0F1211; --btnink:#fff; --btncircle:rgba(255,255,255,.14); }
+  /* ---------- 4 · Noche: berenjena, serifa grande, coral ---------- */
+  .t-4 { --bg:radial-gradient(90% 46% at 10% 0%, rgba(140,92,255,.4), transparent 62%), radial-gradient(70% 38% at 105% 34%, rgba(255,122,89,.24), transparent 62%), #120D1C; --ink:#F6F1FF; --muted:#A99FBE; --hair:rgba(255,255,255,.12); --hi:rgba(255,255,255,.14); --accent:#FF7A59; --onaccent:#1B0F0A; --glow:rgba(255,122,89,.42); --off:#2C2440; --knob:#F6F1FF;
+    --display:"Instrument Serif",serif; --dw:400; --dls:-0.02em; --hs:43px; --hl:.96; --body:Geist,sans-serif;
+    --emstyle:italic; --emcolor:#FF7A59; --embg:transparent; --empad:0;
+    --nav:rgba(255,255,255,.07); --shell:rgba(255,255,255,.07); --plate:#1D162B; --plateink:#F6F1FF; --card:#211933; --cardink:#F6F1FF; --shadow:0 26px 44px -22px rgba(0,0,0,.7);
+    --chipbg:#F6F1FF; --chipink:#120D1C; --btn:#F6F1FF; --btnink:#120D1C; --btncircle:rgba(0,0,0,.09); }
+
+  /* ---------- variantes de acento sobre Lima ---------- */
+  .a-coral  { --accent:#FF5C2B; --onaccent:#fff;     --glow:rgba(255,92,43,.36);  --embg:#FF5C2B; --emcolor:#fff; }
+  .a-violet { --accent:#6D4AFF; --onaccent:#fff;     --glow:rgba(109,74,255,.36); --embg:#6D4AFF; --emcolor:#fff; }
+  .a-mint   { --accent:#3DF2A0; --onaccent:#0A0A0A;  --glow:rgba(61,242,160,.55); --embg:#3DF2A0; --emcolor:#0A0A0A; }
+  .a-sun    { --accent:#FFD426; --onaccent:#0A0A0A;  --glow:rgba(255,212,38,.6);  --embg:#FFD426; --emcolor:#0A0A0A; }
+  /* ---------- Noche con la tipografia de Lima ---------- */
+  .n-sans   { --display:"Cal Sans",sans-serif; --hs:34px; --hl:1.04; --dls:-0.01em; --emstyle:normal; }
+  .n-lima   { --display:"Cal Sans",sans-serif; --hs:34px; --hl:1.04; --dls:-0.01em; --emstyle:normal;
+              --accent:#D2FF3A; --onaccent:#120D1C; --glow:rgba(205,255,40,.4); --emcolor:#D2FF3A;
+              --bg:radial-gradient(90% 46% at 10% 0%, rgba(140,92,255,.42), transparent 62%), radial-gradient(70% 38% at 105% 34%, rgba(210,255,58,.14), transparent 62%), #120D1C; }
+</style>
+</head>
+<body>
+  <div class="intro">
+    <h1>Ronda 3: el color de acento</h1>
+    <p>Lima con cinco acentos distintos, y Noche con la tipografía de Lima. Apaga y enciende cada una: el acento se juzga mejor en el momento en que se prende.</p>
+  </div>
+  <div class="row" id="row"></div>
+
+<script>
+  const GOALS = [
+    { k: 'Que regresen más',    msg: 'Hola Ana 👋 Gracias por venir. Si vuelves esta semana, tu segundo café va por nuestra cuenta.' },
+    { k: 'Recuperar inactivos', msg: 'Ana, hace un mes que no te vemos. Te guardamos un postre de cortesía hasta el domingo.' },
+    { k: 'Días muertos',        msg: 'Martes de 2x1, solo hoy de 4 a 7. Enseña este mensaje en caja.' },
+    { k: 'Cumpleaños',          msg: '¡Feliz cumpleaños, Ana! 🎂 Hoy tu rebanada de pastel va por nuestra cuenta.' }
+  ];
+  const THEMES = [
+    { id: '1',          tag: 'Lima · original', name: 'Lima',        note: 'La que elegiste, como punto de comparación.' },
+    { id: '1 a-sun',    tag: 'Lima · acento',   name: 'Sol',         note: 'Amarillo cálido. Más amable y menos "tech" que el lima; recuerda a un letrero encendido.' },
+    { id: '1 a-mint',   tag: 'Lima · acento',   name: 'Menta',       note: 'Verde fresco, primo del verde de WhatsApp. Conecta solo con la idea de mensajes.' },
+    { id: '1 a-coral',  tag: 'Lima · acento',   name: 'Mandarina',   note: 'Naranja encendido. Cálido y con hambre: muy de restaurante y cafetería.' },
+    { id: '1 a-violet', tag: 'Lima · acento',   name: 'Violeta',     note: 'Morado eléctrico, cercano al del logo de Soro. Se siente más software y menos mostrador.' },
+    { id: '4 n-sans',   tag: 'Noche · nueva letra', name: 'Noche coral', note: 'Los mismos colores de Noche con la tipografía de Lima.' },
+    { id: '4 n-lima',   tag: 'Noche · mezcla',  name: 'Noche lima',  note: 'Las dos que te gustaron juntas: fondo berenjena de Noche con el lima como acento.' }
+  ];
+  const NFC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M7 8.5a6 6 0 0 1 0 7"/><path d="M10.5 6a10 10 0 0 1 0 12"/><path d="M14 3.5a14 14 0 0 1 0 17"/></svg>';
+  const row = document.getElementById('row');
+  THEMES.forEach(t => {
+    const col = document.createElement('div');
+    col.className = 'col';
+    col.innerHTML = `
+      <div class="tag">${t.tag}</div><div class="name">${t.name}</div>
+      <div class="phone"><div class="screen on t-${t.id}">
+        <div class="nav"><div class="logo"><i></i>TaplyTap</div><div class="enter">Entrar</div></div>
+        <div class="eyebrow">Para quien ya tiene placa</div>
+        <h2>Tu placa ya está en el mostrador. <em>Enciéndela.</em></h2>
+        <div class="stage">
+          <div class="shell p-shell"><div class="core plate">
+            <div class="plate-top">TaplyTap<span class="led"></span></div>
+            <div class="plate-bot"><span>Acerca tu<br>celular aquí</span>${NFC}</div>
+          </div></div>
+          <div class="shell m-shell"><div class="core msg">
+            <div class="msg-h"><span>C</span>Café Roma<small>ahora</small></div><p></p>
+          </div></div>
+        </div>
+        <div class="switch"><button class="tgl" aria-label="Encender o apagar"></button><div class="state"><b></b><span></span></div></div>
+        <div class="chips">${GOALS.map((g,i)=>`<button class="chip${i===0?' sel':''}" data-i="${i}">${g.k}</button>`).join('')}</div>
+        <div class="cta">Encender gratis<span>↗</span></div>
+        <div class="fine">Tus primeros 50 mensajes van por nuestra cuenta</div>
+      </div></div>
+      <p class="note">${t.note}</p>
+      <button class="pick" data-choice="${t.name}" onclick="pick(this)">Me quedo con ${t.name}</button>`;
+    row.appendChild(col);
+    const scr = col.querySelector('.screen');
+    const setGoal = i => {
+      const p = scr.querySelector('.msg p'); p.textContent = GOALS[i].msg;
+      p.style.animation = 'none'; void p.offsetWidth; p.style.animation = '';
+      scr.querySelectorAll('.chip').forEach(c => c.classList.toggle('sel', +c.dataset.i === i));
+    };
+    const setOn = on => {
+      scr.classList.toggle('on', on);
+      scr.querySelector('.state b').textContent = on ? 'Encendida' : 'Apagada';
+      scr.querySelector('.state span').textContent = on ? 'Junta clientes y les escribe' : 'Solo manda a Google';
+    };
+    scr.querySelector('.tgl').onclick = () => setOn(!scr.classList.contains('on'));
+    scr.querySelectorAll('.chip').forEach(c => c.onclick = () => setGoal(+c.dataset.i));
+    setGoal(0); setOn(true);
+  });
+  function pick(el) {
+    document.querySelectorAll('.pick').forEach(p => p.classList.remove('selected'));
+    if (window.toggleSelect) { try { toggleSelect(el); } catch (e) {} }
+    el.classList.add('selected');
+  }
+</script>
+</body>
+</html>
