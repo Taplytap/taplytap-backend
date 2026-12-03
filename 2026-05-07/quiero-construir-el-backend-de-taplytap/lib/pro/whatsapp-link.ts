@@ -8,8 +8,8 @@ type WhatsappLinkInput = {
 
 export function buildWhatsappLink({ phone, businessName, goalChip, planName, hasPlate = true }: WhatsappLinkInput): string {
   const digits = phone.replace(/\D/g, "");
-  const intent = hasPlate ? "Quiero acceso anticipado a TaplyTap Pro." : "Aún no tengo placa y quiero TaplyTap Pro.";
-  const text = `Hola, soy de ${businessName}. ${intent} Objetivo: ${goalChip}. Plan: ${planName}.`;
+  const intent = hasPlate ? "Ya tengo mi placa y quiero acceso anticipado." : "Aún no tengo placa.";
+  const text = `Hola, me interesa TaplyTap Pro. Soy de ${businessName}. ${intent} Objetivo: ${goalChip}. Plan: ${planName}.`;
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }
 

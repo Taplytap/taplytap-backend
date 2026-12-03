@@ -6,7 +6,7 @@ test("arma el enlace de WhatsApp", () => {
   const url = buildWhatsappLink({ phone: "523327940448", businessName: "Café Roma & Co", goalChip: "Recuperar inactivos", planName: "Intermedio" });
   assert.ok(url.startsWith("https://wa.me/523327940448?text="));
   assert.equal(decodeURIComponent(url.split("text=")[1]),
-    "Hola, soy de Café Roma & Co. Quiero acceso anticipado a TaplyTap Pro. Objetivo: Recuperar inactivos. Plan: Intermedio.");
+    "Hola, me interesa TaplyTap Pro. Soy de Café Roma & Co. Ya tengo mi placa y quiero acceso anticipado. Objetivo: Recuperar inactivos. Plan: Intermedio.");
 });
 
 test("limpia el teléfono", () => {
@@ -16,7 +16,7 @@ test("limpia el teléfono", () => {
 test("arma el texto para quien aún no tiene placa", () => {
   const url = buildWhatsappLink({ phone: "523327940448", businessName: "Café Roma", goalChip: "Que regresen más", planName: "Básico", hasPlate: false });
   assert.equal(decodeURIComponent(url.split("text=")[1]),
-    "Hola, soy de Café Roma. Aún no tengo placa y quiero TaplyTap Pro. Objetivo: Que regresen más. Plan: Básico.");
+    "Hola, me interesa TaplyTap Pro. Soy de Café Roma. Aún no tengo placa. Objetivo: Que regresen más. Plan: Básico.");
 });
 
 test("arma el enlace para pedir un plan", () => {

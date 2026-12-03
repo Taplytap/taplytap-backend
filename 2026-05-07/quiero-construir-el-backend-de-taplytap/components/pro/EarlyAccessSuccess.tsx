@@ -1,14 +1,26 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowCircle, PILL_CLASS } from "@/components/pro/ArrowPill";
 
 export function EarlyAccessSuccess({ whatsappHref, detail }: { whatsappHref: string; detail: string }) {
   const titleRef = useRef<HTMLHeadingElement>(null);
 
+  const [opening, setOpening] = useState(true);
+
   useEffect(() => {
     titleRef.current?.focus();
   }, []);
+
+  // Tras registrarse, lleva solo al WhatsApp de TaplyTap con el mensaje ya escrito.
+  // Se navega en la misma pestaña porque abrir una ventana nueva sin toque del usuario se bloquea.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setOpening(false);
+      window.location.href = whatsappHref;
+    }, 1600);
+    return () => window.clearTimeout(timer);
+  }, [whatsappHref]);
 
   return (
     <div className="tt-subir">
@@ -25,6 +37,9 @@ export function EarlyAccessSuccess({ whatsappHref, detail }: { whatsappHref: str
         Listo, estás en la lista.
       </h3>
       <p className="mt-2 max-w-[38ch] text-[16px] leading-[1.5] text-humo">{detail}</p>
+      <p aria-live="polite" className="mt-3 text-[14px] leading-[1.4] text-humo">
+        {opening ? "Abriendo WhatsApp con tu mensaje listo…" : "Si WhatsApp no se abrió, toca el botón."}
+      </p>
       <a href={whatsappHref} target="_blank" rel="noopener noreferrer" className={`${PILL_CLASS} mt-6 w-full sm:w-auto`}>
         Escribirnos ahora
         <ArrowCircle />
