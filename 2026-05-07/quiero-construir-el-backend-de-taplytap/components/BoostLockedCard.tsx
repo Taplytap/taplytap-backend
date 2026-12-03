@@ -39,7 +39,7 @@ export function BoostLockedCard() {
   }
 
   return (
-    <Card className="taply-fade-up mt-5 overflow-hidden border-brandBorder bg-[linear-gradient(135deg,#FFFFFF_0%,#EEF6FF_100%)] p-5 shadow-[0_22px_70px_rgba(0,109,255,0.10)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_28px_80px_rgba(0,109,255,0.14)]">
+    <Card className="taply-fade-up mt-5 overflow-hidden border-brandBorder bg-[linear-gradient(135deg,#FFFFFF_0%,#EEF6FF_100%)] p-5 shadow-card transition duration-300 hover:shadow-lift">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex items-center gap-2">

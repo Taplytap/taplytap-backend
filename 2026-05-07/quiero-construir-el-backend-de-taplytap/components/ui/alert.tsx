@@ -15,7 +15,7 @@ export const Alert = React.forwardRef<HTMLDivElement, AlertProps>(
   ({ className, variant = "default", ...props }, ref) => (
     <div
       ref={ref}
-      className={cn("rounded-2xl border p-4 text-sm leading-6", variants[variant], className)}
+      className={cn("taply-fade-up rounded-xl border px-4 py-3 text-sm leading-6", variants[variant], className)}
       {...props}
     />
   )

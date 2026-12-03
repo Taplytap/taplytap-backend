@@ -1,0 +1,48 @@
+/* Movimiento de la página del comensal. Solo transform y opacity; el estado final es el
+   estilo natural del elemento, así que con prefers-reduced-motion (regla en pro.css) todo
+   queda visible sin esperar a ninguna animación. */
+
+@keyframes tt-flotar {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes tt-abrir {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.94);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes tt-hoja {
+  from {
+    transform: translateY(32px);
+  }
+
+  to {
+    transform: none;
+  }
+}
+
+.tt-pro .tt-flotar {
+  animation: tt-flotar 4.2s ease-in-out infinite;
+}
+
+.tt-pro .tt-abrir {
+  animation: tt-abrir 0.7s var(--tt-rebote) both;
+}
+
+.tt-pro .tt-hoja {
+  animation: tt-hoja 0.8s var(--tt-suave) both;
+}

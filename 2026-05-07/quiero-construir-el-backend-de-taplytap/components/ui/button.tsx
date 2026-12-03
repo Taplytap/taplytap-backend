@@ -8,9 +8,9 @@ type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
 
 const variants = {
   default:
-    "bg-brand text-white shadow-[0_16px_36px_rgba(0,109,255,0.24)] hover:bg-brandHover hover:shadow-[0_22px_44px_rgba(0,109,255,0.28)]",
+    "bg-brand text-white shadow-brand hover:bg-brandHover",
   outline:
-    "border border-line bg-white text-ink hover:border-brandBorder hover:bg-brandSoft",
+    "border border-line bg-white text-ink shadow-[0_1px_2px_rgba(11,18,32,0.04)] hover:border-brandBorder hover:bg-brandSoft",
   ghost:
     "bg-transparent text-brand hover:bg-brandSoft hover:text-brandHover",
   secondary:
@@ -28,7 +28,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     <button
       ref={ref}
       className={cn(
-        "inline-flex items-center justify-center gap-2 rounded-2xl font-semibold transition duration-200 hover:-translate-y-0.5 focus:outline-none focus:ring-4 focus:ring-brand/15 disabled:cursor-not-allowed disabled:translate-y-0 disabled:opacity-70",
+        "inline-flex select-none items-center justify-center gap-2 rounded-xl font-semibold transition-[background-color,border-color,color,box-shadow,transform,opacity] duration-200 ease-suave active:scale-[0.97] focus:outline-none focus-visible:ring-4 focus-visible:ring-brand/20 disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100",
         variants[variant],
         sizes[size],
         className

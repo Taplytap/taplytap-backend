@@ -1,3 +1,4 @@
+import { Logo } from "@/components/Logo";
 import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -38,7 +39,7 @@ export default function ResetPasswordPage({ searchParams }: PageProps) {
 
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-16">
-      <p className="mb-3 text-sm font-semibold uppercase tracking-wide text-mint">TaplyTap</p>
+      <Logo className="mb-3" />
       <h1 className="text-3xl font-bold text-ink">Crear nueva contraseña</h1>
       <p className="mt-3 text-gray-600">Ingresa una contraseña nueva para tu cuenta.</p>
 

@@ -1,3 +1,4 @@
+import { Logo } from "@/components/Logo";
 import { notFound } from "next/navigation";
 import { ActivatePlateForm } from "@/components/ActivatePlateForm";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -30,10 +31,10 @@ export default async function ActivatePage({ params }: PageProps) {
   const disabled = qrCode.status !== "inactive";
 
   return (
-    <main className="min-h-screen bg-[#F8FAFC] px-5 py-8 sm:px-6">
-      <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-xl flex-col justify-center">
-        <p className="text-sm font-semibold uppercase tracking-wide text-brand">TaplyTap</p>
-        <h1 className="mt-5 text-4xl font-bold tracking-tight text-ink sm:text-5xl">
+    <main className="taply-canvas min-h-screen px-5 py-8 sm:px-6">
+      <div className="taply-stagger mx-auto flex min-h-[calc(100vh-4rem)] max-w-xl flex-col justify-center">
+        <Logo />
+        <h1 className="mt-5 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
           Activa tu placa TaplyTap
         </h1>
         <p className="mt-4 text-base leading-7 text-slateText">

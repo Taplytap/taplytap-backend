@@ -68,7 +68,11 @@ export function requireServiceRoleKey() {
 function isValidSupabaseProjectUrl(value: string) {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && url.pathname.replace(/\/$/, "") === "";
+    const isLocalDev =
+      process.env.NODE_ENV !== "production" &&
+      url.protocol === "http:" &&
+      ["localhost", "127.0.0.1"].includes(url.hostname);
+    return (url.protocol === "https:" || isLocalDev) && url.pathname.replace(/\/$/, "") === "";
   } catch {
     return false;
   }

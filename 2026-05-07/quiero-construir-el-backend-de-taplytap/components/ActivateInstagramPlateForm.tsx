@@ -86,7 +86,7 @@ export function ActivateInstagramPlateForm({
   if (isSuccess) {
     return (
       <>
-        <section className="mt-8 rounded-2xl border border-line bg-white p-6 shadow-[0_24px_70px_rgba(15,23,42,0.08)] animate-in fade-in slide-in-from-bottom-3 duration-700 sm:p-8">
+        <section className="mt-8 rounded-2xl border border-line bg-white p-6 shadow-card animate-in fade-in slide-in-from-bottom-3 duration-700 sm:p-8">
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-brandSoft text-brand">
             <CheckCircle2 size={28} />
           </div>
@@ -116,7 +116,7 @@ export function ActivateInstagramPlateForm({
 
   return (
     <>
-      <form onSubmit={onSubmit} className="mt-8 rounded-2xl border border-line bg-white p-5 shadow-[0_24px_70px_rgba(15,23,42,0.08)] sm:p-8">
+      <form onSubmit={onSubmit} className="mt-8 rounded-2xl border border-line bg-white p-5 shadow-card sm:p-8">
         <div className="grid gap-5">
           {isSignedIn ? (
             <div className="rounded-xl border border-brandBorder bg-brandSoft px-4 py-3">
@@ -188,7 +188,7 @@ export function ActivateInstagramPlateForm({
         <button
           type="submit"
           disabled={isPending}
-          className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3.5 text-base font-semibold text-white shadow-[0_14px_30px_rgba(0,109,255,0.24)] transition hover:bg-brandHover disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
+          className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3.5 text-base font-semibold text-white shadow-brand transition hover:bg-brandHover disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
         >
           {isPending ? <Loader2 size={16} className="animate-spin" /> : null}
           {isPending ? "Activando..." : "Activar placa de Instagram"}
@@ -196,7 +196,7 @@ export function ActivateInstagramPlateForm({
       </form>
       {isConfirmingAccountChange ? (
         <div className="fixed inset-0 z-50 flex items-end bg-ink/30 px-4 py-5 sm:items-center sm:justify-center">
-          <div className="w-full rounded-2xl border border-line bg-white p-5 shadow-[0_24px_80px_rgba(15,23,42,0.18)] sm:max-w-sm">
+          <div className="w-full rounded-2xl border border-line bg-white p-5 shadow-overlay sm:max-w-sm">
             <p className="text-base font-bold text-ink">¿Seguro que quieres cambiar de cuenta?</p>
             <p className="mt-2 text-sm leading-6 text-slateText">
               Se cerrará la sesión actual y podrás iniciar sesión con otro correo.

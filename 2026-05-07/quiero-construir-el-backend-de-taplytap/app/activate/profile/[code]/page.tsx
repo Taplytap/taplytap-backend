@@ -1,3 +1,4 @@
+import { Logo } from "@/components/Logo";
 import { redirect } from "next/navigation";
 import { ActivateProfilePlateForm } from "@/components/ActivateProfilePlateForm";
 import { isValidCode, normalizeCode } from "@/lib/security";
@@ -56,9 +57,9 @@ export default async function ActivateProfilePage({ params }: ActivateProfilePag
   return (
     <main className="min-h-screen bg-[#F8FAFC] px-4 py-8 sm:px-6">
       <section className="mx-auto max-w-xl">
-        <p className="text-sm font-bold tracking-tight text-brand">TaplyTap</p>
+        <Logo />
         <div className="mt-8">
-          <h1 className="text-3xl font-bold tracking-tight text-ink sm:text-4xl">Activa tu perfil TaplyTap</h1>
+          <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-3xl">Activa tu perfil TaplyTap</h1>
           <p className="mt-3 text-base leading-7 text-slateText">
             Configura los enlaces principales de tu negocio para que tus clientes los encuentren en una sola página.
           </p>
@@ -73,8 +74,8 @@ function ActivationShell({ title, message }: { title: string; message: string })
   return (
     <main className="min-h-screen bg-[#F8FAFC] px-4 py-8 sm:px-6">
       <section className="mx-auto max-w-xl rounded-2xl border border-line bg-white p-6 shadow-sm">
-        <p className="text-sm font-bold tracking-tight text-brand">TaplyTap</p>
-        <h1 className="mt-6 text-3xl font-bold tracking-tight text-ink">{title}</h1>
+        <Logo />
+        <h1 className="mt-6 text-3xl font-semibold tracking-tight text-ink">{title}</h1>
         <p className="mt-3 text-sm leading-6 text-slateText">{message}</p>
         <a
           href="https://wa.me/523327940448?text=Hola%2C%20necesito%20ayuda%20con%20mi%20placa%20TaplyTap."

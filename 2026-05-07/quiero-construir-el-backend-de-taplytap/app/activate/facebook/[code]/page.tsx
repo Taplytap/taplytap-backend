@@ -39,7 +39,7 @@ export default async function ActivateFacebookPage({ params }: PageProps) {
     <main className="min-h-screen bg-[#F8FAFC] px-5 py-8 sm:px-6">
       <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-xl flex-col justify-center">
         <p className="text-sm font-semibold uppercase tracking-wide text-brand">TaplyTap Facebook</p>
-        <h1 className="mt-5 text-4xl font-bold tracking-tight text-ink sm:text-5xl">
+        <h1 className="mt-5 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
           Activa tu placa de Facebook
         </h1>
         <p className="mt-4 text-base leading-7 text-slateText">

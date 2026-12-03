@@ -113,16 +113,23 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
         <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
           <div>
             <p className="text-sm font-semibold uppercase tracking-wide text-brand">TaplyTap Admin</p>
-            <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">Hola, Admin</h1>
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink sm:text-3xl">Hola, Admin</h1>
             <p className="mt-2 text-base text-slateText">Administra tus placas TaplyTap</p>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             <Link
               href={"/admin/qr" as never}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-[0_14px_30px_rgba(0,109,255,0.18)] transition hover:bg-brandHover"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-brand transition hover:bg-brandHover"
             >
               <Plus size={16} />
               Crear QR
+            </Link>
+            <Link
+              href={"/admin/pro" as never}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:bg-brandSoft"
+            >
+              <MessageCircle size={16} />
+              Planes Pro
             </Link>
             <Link
               href={"/admin/instagram" as never}
@@ -209,7 +216,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
               const publicUrl = qr.public_url ?? buildPublicQrUrl(qr.code);
 
               return (
-                <article key={qr.id} className="rounded-2xl border border-line bg-white p-5 shadow-[0_16px_45px_rgba(15,23,42,0.06)]">
+                <article key={qr.id} className="rounded-2xl border border-line bg-white p-5 shadow-card">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="truncate text-lg font-bold text-ink">{qr.business_name ?? "Placa sin activar"}</p>
