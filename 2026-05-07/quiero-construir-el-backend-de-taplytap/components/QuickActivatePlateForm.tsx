@@ -1,9 +1,9 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import type React from "react";
 import { useState, useTransition } from "react";
 import { CheckCircle2, Loader2, LogOut, UserRound } from "lucide-react";
+import { TapNextPlate } from "@/components/TapNextPlate";
 import { SupportWhatsAppBubble } from "@/components/SupportWhatsAppBubble";
 
 type QuickActivatePlateFormProps = {
@@ -12,7 +12,6 @@ type QuickActivatePlateFormProps = {
 };
 
 export function QuickActivatePlateForm({ code, ownerEmail }: QuickActivatePlateFormProps) {
-  const router = useRouter();
   const [placeId, setPlaceId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSuccess, setIsSuccess] = useState(false);
@@ -39,7 +38,6 @@ export function QuickActivatePlateForm({ code, ownerEmail }: QuickActivatePlateF
         }
 
         setIsSuccess(true);
-        router.refresh();
       } catch (activateError) {
         setError(activateError instanceof Error ? activateError.message : "No pudimos activar esta placa.");
       }
@@ -70,7 +68,8 @@ export function QuickActivatePlateForm({ code, ownerEmail }: QuickActivatePlateF
           <p className="mt-3 text-sm leading-6 text-slateText">
             Ya quedó vinculada a tu cuenta y aparecerá en tu dashboard.
           </p>
-          <div className="mt-8 grid gap-3 sm:grid-cols-2">
+          <TapNextPlate className="mt-8" />
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <a
               href={`/user/${code}`}
               className="inline-flex min-h-12 items-center justify-center rounded-2xl bg-brand px-4 py-3 text-sm font-semibold text-white shadow-brand transition hover:bg-brandHover"

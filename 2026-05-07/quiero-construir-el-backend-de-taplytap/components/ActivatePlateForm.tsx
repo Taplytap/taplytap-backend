@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { Check, CheckCircle2, Copy, Gift, Loader2, Sparkles } from "lucide-react";
+import { TapNextPlate } from "@/components/TapNextPlate";
 import { SupportWhatsAppBubble } from "@/components/SupportWhatsAppBubble";
 import type { QrFormErrors } from "@/lib/qr-form";
 
@@ -165,7 +166,9 @@ export function ActivatePlateForm({ code }: ActivatePlateFormProps) {
               </p>
             </div>
 
-            <div className="mt-8 grid gap-3 sm:grid-cols-2">
+            <TapNextPlate className="mt-8" />
+
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <a
                 href="https://taplytap.io"
                 className="inline-flex w-full items-center justify-center rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-white transition hover:bg-brandHover"

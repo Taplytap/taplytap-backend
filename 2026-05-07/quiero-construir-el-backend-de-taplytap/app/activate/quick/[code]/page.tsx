@@ -1,5 +1,6 @@
 import { Logo } from "@/components/Logo";
 import { notFound, redirect } from "next/navigation";
+import { TapNextPlate } from "@/components/TapNextPlate";
 import { QuickActivatePlateForm } from "@/components/QuickActivatePlateForm";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -56,12 +57,19 @@ export default async function QuickActivatePlatePage({ params }: PageProps) {
   }
 
   if (qrCode.status !== "inactive" || qrCode.owner_user_id) {
+    const isMine = qrCode.owner_user_id === user.id;
+
     return (
       <QuickActivationState
-        title="Esta placa ya fue activada"
-        message="No podemos vincular automáticamente una placa que ya tiene dueño."
+        title={isMine ? "Esta placa ya está activa en tu cuenta" : "Esta placa ya fue activada"}
+        message={
+          isMine
+            ? "No tienes que hacer nada más con ella. ¿Tienes otra placa por activar?"
+            : "No podemos vincular automáticamente una placa que ya tiene dueño."
+        }
         actionHref="/dashboard"
         actionLabel="Volver a mis placas"
+        showTapNext
       />
     );
   }
@@ -83,12 +91,14 @@ function QuickActivationState({
   title,
   message,
   actionHref,
-  actionLabel
+  actionLabel,
+  showTapNext
 }: {
   title: string;
   message: string;
   actionHref?: string;
   actionLabel?: string;
+  showTapNext?: boolean;
 }) {
   return (
     <main className="min-h-screen bg-[#F8FAFC] px-5 py-8 sm:px-6">
@@ -97,10 +107,11 @@ function QuickActivationState({
         <div className="mt-8 rounded-3xl border border-line bg-white p-6 shadow-card">
           <h1 className="text-3xl font-semibold tracking-tight text-ink">{title}</h1>
           <p className="mt-3 text-sm leading-6 text-slateText">{message}</p>
+          {showTapNext ? <TapNextPlate className="mt-6" /> : null}
           {actionHref ? (
             <a
               href={actionHref}
-              className="mt-6 inline-flex min-h-12 w-full items-center justify-center rounded-2xl bg-brand px-4 py-3 text-sm font-semibold text-white transition hover:bg-brandHover"
+              className={`${showTapNext ? "mt-3" : "mt-6"} inline-flex min-h-12 w-full items-center justify-center rounded-2xl bg-brand px-4 py-3 text-sm font-semibold text-white transition hover:bg-brandHover`}
             >
               {actionLabel}
             </a>
